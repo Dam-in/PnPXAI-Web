@@ -106,7 +106,7 @@ function rampHue(f: number): number {
 }
 
 // `f` is the level's position along the scale (0..1), `prob` its percentage.
-function levelBoxStyle(f: number, prob: number, isTop: boolean): React.CSSProperties {
+function levelBoxStyle(f: number, prob: number): React.CSSProperties {
   const hue = rampHue(f);
   // Raw probability would leave everything below ~30% looking uniformly blank; the
   // exponent lifts the low end enough to be read without reordering anything.
@@ -120,7 +120,6 @@ function levelBoxStyle(f: number, prob: number, isTop: boolean): React.CSSProper
     background: `hsl(${hue} ${sat}% ${light}%)`,
     borderColor: `hsl(${hue} ${sat}% ${Math.max(light - 14, 26)}%)`,
     color: light < 55 ? "#ffffff" : "#1f2937",
-    boxShadow: isTop ? `0 0 0 2px hsl(${hue} 65% 34%)` : undefined,
   };
 }
 
@@ -600,12 +599,15 @@ function PredictionDistribution({ predictions, fill = false }: { predictions: Pr
           {ordered.map(({ p: pred, level }, i) => {
             const band = bandName(pred.class_name);
             const f = ordered.length > 1 ? i / (ordered.length - 1) : 0;
+            const isTop = i === topIdx;
             return (
               <div
                 key={i}
                 title={pred.class_name}
                 className={`rounded-lg border px-1 text-center transition-colors ${fill ? "flex min-h-0 min-w-0 flex-col justify-center overflow-hidden [container-type:size]" : "py-1.5"}`}
-                style={levelBoxStyle(f, pred.probability, i === topIdx)}
+                style={fill && !isTop
+                  ? { background: `hsl(${rampHue(f)} 25% 98%)`, borderColor: "#e5e7eb", color: "#475569" }
+                  : levelBoxStyle(f, pred.probability)}
               >
                 {numbered ? (
                   <>

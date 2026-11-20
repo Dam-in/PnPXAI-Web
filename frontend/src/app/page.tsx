@@ -23,7 +23,7 @@ function WelcomePanel() {
       <ol className="text-[1.05rem] text-gray-500 leading-relaxed max-w-2xl text-left list-decimal list-inside space-y-1.5 mb-4">
         <li>분석할 데이터 유형(이미지 / 텍스트 / 시계열)을 선택하세요</li>
         <li>분석에 사용할 모델을 선택하세요</li>
-        <li>데이터를 업로드하면, 다양한 설명 기법(XAI)이 예측 근거를 시각화해줍니다</li>
+        <li>데이터를 선택하면, 다양한 설명 기법(XAI)이 예측 근거를 시각화해줍니다</li>
       </ol>
       <p className="text-[1.05rem] text-gray-500">왼쪽에서 시작해보세요.</p>
     </div>
@@ -155,9 +155,8 @@ export default function Home() {
     resetAll();
   };
 
-  // Image and text samples always show HPO-tuned results (precomputed). A user's own
-  // image/text asks first: default hyperparameters (fast) or HPO (slow). Time-series
-  // has no HPO and runs with defaults.
+  // Built-in text samples require precomputed HPO results. Image samples request HPO
+  // with a live fallback. Custom image/text inputs offer a choice; time-series uses defaults.
   const handleExplain = async () => {
     if (!task || !model || !inputData) return;
     if (task === "timeseries") return runExplain(false);
@@ -185,17 +184,18 @@ export default function Home() {
     resetAll();
     // Fetch available explainers and architecture info in parallel
     try {
-      const [explainersRes, archRes] = await Promise.all([
-        fetch(`/api/explainers?task=${task}&model=${encodeURIComponent(model)}`),
-        fetch(`/api/recommend?task=${task}&model=${encodeURIComponent(model)}`),
-      ]);
+      const params = new URLSearchParams({ task, model });
+      const architectureRequest = fetch(`/api/recommend?${params}`)
+        .then((res) => res.ok ? res.json() : null)
+        .catch(() => null);
+      const explainersRes = await fetch(`/api/explainers?${params}`);
       const explainerList: { name: string }[] = await explainersRes.json();
       const allNames = explainerList.map((e) => e.name);
       setExplainers(allNames);
       startJob(task, inputData, model, allNames, "average", dataName ?? undefined, undefined, useHpo);
 
-      const archData = await archRes.json();
-      if (archData.detected_architectures?.length) {
+      const archData = await architectureRequest;
+      if (archData?.detected_architectures?.length) {
         setArchitectures(archData.detected_architectures);
         setShowArchToast(true);
       }

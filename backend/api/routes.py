@@ -72,7 +72,18 @@ async def explain(
     contents = await file.read()
     if len(contents) > MAX_FILE_SIZE:
         raise HTTPException(status_code=400, detail="File too large. Maximum size is 10MB.")
-    use_hpo = use_hpo and task in ("image", "text")
+    text_sample = task == "text" and data_name is not None
+    if text_sample:
+        if not data_name or os.path.basename(data_name) != data_name:
+            raise HTTPException(status_code=400, detail="Invalid text sample name.")
+        sample_path = os.path.join("sample_data", "text", data_name)
+        if not os.path.isfile(sample_path):
+            raise HTTPException(status_code=404, detail="Text sample not found.")
+        # The sample name identifies a server-owned file. Use its current bytes
+        # even if a browser still has an older copy from before the sample changed.
+        with open(sample_path, "rb") as sample:
+            contents = sample.read()
+    use_hpo = text_sample or (use_hpo and task in ("image", "text"))
 
     # Validate task
     try:
@@ -103,17 +114,10 @@ async def explain(
     if ranking_metric not in valid_metrics:
         ranking_metric = "average"
 
-    # Create job
-    job_id = str(uuid.uuid4())
-    store_uploaded_data(job_id, data, task)
-    create_job(job_id, task, model_name, names, ranking_metric)
-
     loop = asyncio.get_running_loop()
 
-    # Serve from cache if this is one of our own sample files with precomputed results.
-    # The cached entry must also match the current cache version and model weights,
-    # otherwise we fall through and recompute. Precomputed results only ever describe
-    # the default (window 0) backtest, so a window-click re-explain must always run live.
+    # A window-click re-explain requests a different time-series backtest.
+    # Built-in text samples require a valid HPO cache before creating a job.
     file_hash = precompute_cache.file_sha256(contents)
     cached = None if ts_window_index is not None else precompute_cache.get_precomputed(task, file_hash, model_name)
     model_fp = None
@@ -125,7 +129,20 @@ async def explain(
             except Exception:
                 return None
         model_fp = await loop.run_in_executor(None, _fp)
-    if precompute_cache.is_fully_cached(cached, names, model_fp, use_hpo=use_hpo, task=task):
+    cache_hit = precompute_cache.is_fully_cached(cached, names, model_fp, use_hpo=use_hpo, task=task)
+    if text_sample and (
+        not cache_hit
+        or model_fp in (None, "unknown")
+        or cached.get("model_fp") != model_fp
+        or not precompute_cache.has_visualizations(task, model_name, file_hash, names, cached)
+    ):
+        raise HTTPException(status_code=503, detail="Precomputed HPO results are unavailable for this text sample.")
+
+    job_id = str(uuid.uuid4())
+    store_uploaded_data(job_id, data, task)
+    create_job(job_id, task, model_name, names, ranking_metric)
+
+    if cache_hit:
         loop.run_in_executor(None, precompute_cache.serve_precomputed,
                              job_id, task, model_name, file_hash, names, ranking_metric, cached)
     else:

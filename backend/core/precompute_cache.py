@@ -15,7 +15,6 @@ import json
 import os
 import shutil
 import threading
-import time
 from typing import Optional
 
 from backend.core.job_manager import (
@@ -120,19 +119,14 @@ def is_fully_cached(cached: Optional[dict], explainer_names: list[str],
     return all(name in have for name in explainer_names)
 
 
-# Staged reveal so a cached run still shows per-explainer progress instead of
-# snapping to "done" instantly. Set to 0 to serve as fast as possible.
-STEP_DELAY_SECONDS = float(os.environ.get("PNPXAI_PRECOMPUTE_STEP_DELAY", "2.0"))
-
-
-def _sleep_unless_cancelled(job_id: str, seconds: float) -> bool:
-    """Sleep in short slices so a cancel cuts the pacing delay short. True if cancelled."""
-    deadline = time.monotonic() + seconds
-    while (left := deadline - time.monotonic()) > 0:
-        if is_cancel_requested(job_id):
-            return True
-        time.sleep(min(left, 0.1))
-    return is_cancel_requested(job_id)
+def has_visualizations(task: str, model_name: str, file_hash: str,
+                       explainer_names: list[str], cached: dict) -> bool:
+    folder = sample_cache_dir(task, model_name, file_hash)
+    return all(
+        os.path.isfile(os.path.join(folder, f"{result['explainer_name']}.png"))
+        for result in cached["results"]
+        if result["status"] == "completed" and result["explainer_name"] in explainer_names
+    )
 
 
 def serve_precomputed(
@@ -165,26 +159,17 @@ def _serve_precomputed(
     os.makedirs(dest_dir, exist_ok=True)
 
     by_name = {r["explainer_name"]: r for r in cached.get("results", [])}
+    files = os.listdir(src_dir) if os.path.isdir(src_dir) else []
     entries = []
     for name in explainer_names:
-        # The pacing delay makes a cached run look live, so it has to stop like one too.
         if is_cancel_requested(job_id):
             break
         cached_r = by_name.get(name)
         if cached_r is None:
             continue
 
-        update_job_result(job_id, {
-            "explainer_name": name,
-            "display_name": cached_r["display_name"],
-            "status": "running",
-            "current_step": "Explaining...",
-        })
-        if STEP_DELAY_SECONDS and _sleep_unless_cancelled(job_id, STEP_DELAY_SECONDS):
-            break
-
-        if cached_r["status"] == "completed" and os.path.isdir(src_dir):
-            for fname in os.listdir(src_dir):
+        if cached_r["status"] == "completed":
+            for fname in files:
                 if fname.startswith(name):
                     shutil.copy2(os.path.join(src_dir, fname), os.path.join(dest_dir, fname))
         entry = {

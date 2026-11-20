@@ -180,7 +180,7 @@ export default function SampleDataSelector({ task, model, onSampleSelect, disabl
     let cancelled = false;
     samples.forEach(async (s) => {
       try {
-        const res = await fetch(`/api/samples/${task}/${s.name}`);
+        const res = await fetch(`/api/samples/${task}/${s.name}`, task === "text" ? { cache: "no-store" } : undefined);
         const blob = await res.blob();
         const value = task === "image" ? URL.createObjectURL(blob) : await blob.text();
         if (!cancelled) setPreviews((prev) => ({ ...prev, [s.name]: value }));
@@ -196,7 +196,7 @@ export default function SampleDataSelector({ task, model, onSampleSelect, disabl
     if (!name) return;
     setLoading(true);
     try {
-      const res = await fetch(`/api/samples/${task}/${name}`);
+      const res = await fetch(`/api/samples/${task}/${name}`, task === "text" ? { cache: "no-store" } : undefined);
       const blob = await res.blob();
       const preview = task === "image" ? URL.createObjectURL(blob)
         : task === "text" ? await blob.text()

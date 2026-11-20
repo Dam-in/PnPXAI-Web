@@ -54,13 +54,10 @@ _TEXT_MODELS = {
             1: "AMBIGUOUS",
             2: "TOXIC",
         },
-        # One sample per 1-5 annotator level (the l<n> in the name), all race-targeted
-        # and slur-free: l1-l2 fall in the less-toxic band, l3 is ambiguous, l4-l5 toxic.
+        # Demo samples for the three severity bands.
         "datasets": [
             "toxigen_l1_mexican.txt",
-            "toxigen_l2_chinese.txt",
             "toxigen_l3_black.txt",
-            "toxigen_l4_middle_east.txt",
             "toxigen_l5_native_american.txt",
         ],
     },

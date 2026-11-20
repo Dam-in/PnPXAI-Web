@@ -3,7 +3,7 @@ import { useState, useRef, useCallback } from "react";
 import { JobStatus, TaskType } from "@/lib/types";
 import { submitExplainJob, getJobStatus, cancelExplainJob } from "@/lib/api";
 
-const POLL_INTERVAL = 2000;
+const POLL_INTERVAL = 1000;
 const MAX_POLL_TIME = 5 * 60 * 1000;
 // HPO runs tune every explainer first, so they can take much longer.
 const MAX_POLL_TIME_HPO = 60 * 60 * 1000;
@@ -55,10 +55,10 @@ export function useExplainJob() {
         maxPollTimeRef.current = useHpo ? MAX_POLL_TIME_HPO : MAX_POLL_TIME;
 
         const poll = async () => {
-          if (myGeneration !== generationRef.current) return;
+          if (myGeneration !== generationRef.current) return false;
           try {
             const status = await getJobStatus(jobId);
-            if (myGeneration !== generationRef.current) return;
+            if (myGeneration !== generationRef.current) return false;
             setJob(status);
 
             if (status.status === "completed" || status.status === "failed" || status.status === "cancelled") {
@@ -67,18 +67,21 @@ export function useExplainJob() {
               if (status.status === "failed") {
                 setError(status.error_message || "Job failed.");
               }
+              return false;
             }
 
             if (Date.now() - startTimeRef.current > maxPollTimeRef.current) {
               stopPolling();
               setLoading(false);
               setError(`Job timed out after ${maxPollTimeRef.current / 60000} minutes.`);
+              return false;
             }
           } catch { /* retry silently */ }
+          return true;
         };
 
-        await poll();
-        if (myGeneration !== generationRef.current) return;
+        const keepPolling = await poll();
+        if (!keepPolling || myGeneration !== generationRef.current) return;
         timerRef.current = setInterval(poll, POLL_INTERVAL);
       } catch (e) {
         if (myGeneration !== generationRef.current) return;
