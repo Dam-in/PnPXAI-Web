@@ -1,7 +1,7 @@
 "use client";
 import { ForecastInfo, ModelInfo, PredictionItem, TaskType } from "@/lib/types";
 import { getModels } from "@/lib/api";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import RetryImage from "./RetryImage";
 
 interface Props {
@@ -19,6 +19,10 @@ interface Props {
   // null clears the selection and brings the whole chain back (the Reset button).
   onWindowExplain?: (windowIndex: number | null) => void;
   windowExplainDisabled?: boolean;
+  bestVisualization?: ReactNode;
+  bestHeading?: ReactNode;
+  bestOptimize?: ReactNode;
+  bestMetrics?: ReactNode;
 }
 
 // A label set small enough to show whole is shown whole. Cutting to the top 3 was built
@@ -513,7 +517,7 @@ function ForecastChart({
 const SECTION_LABEL = "text-xs font-semibold text-gray-600 uppercase tracking-wide";
 
 // Header of the panel: which model produced the Input/Output below it.
-function ModelHeader({ task, modelName, dataName }: { task: TaskType; modelName: string; dataName?: string | null }) {
+function ModelHeader({ task, modelName, dataName, explainer, optimize }: { task: TaskType; modelName: string; dataName?: string | null; explainer?: ReactNode; optimize?: ReactNode }) {
   const [models, setModels] = useState<ModelInfo[] | null>(null);
 
   useEffect(() => {
@@ -535,10 +539,10 @@ function ModelHeader({ task, modelName, dataName }: { task: TaskType; modelName:
             d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z" />
         </svg>
       </div>
-      <div className="min-w-0 flex-1">
+      <div className={`min-w-0 ${explainer ? "" : "flex-1"}`}>
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide mr-0.5">Model</span>
-          <h3 className="text-base font-semibold text-gray-800 truncate">{title || "\u00a0"}</h3>
+          <h3 className={`truncate font-semibold text-gray-800 ${task === "image" ? "text-lg" : "text-base"}`}>{title || "\u00a0"}</h3>
           {isCustom && (
             <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md border bg-amber-50 text-amber-600 border-amber-200">
               Custom
@@ -546,7 +550,14 @@ function ModelHeader({ task, modelName, dataName }: { task: TaskType; modelName:
           )}
         </div>
       </div>
-      {dataName && (
+      {explainer && (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 border-l border-gray-200 pl-3">
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Best Explainer</span>
+          {explainer}
+        </div>
+      )}
+      {optimize && <div className="ml-auto shrink-0">{optimize}</div>}
+      {task !== "image" && dataName && (
         <span
           className="flex-shrink-0 max-w-[16rem] inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs text-gray-600"
           title={dataName}
@@ -562,7 +573,7 @@ function ModelHeader({ task, modelName, dataName }: { task: TaskType; modelName:
   );
 }
 
-export default function PredictionInfo({ dataUrl, predictions, forecast, task, modelName, dataName, onWindowExplain, windowExplainDisabled }: Props) {
+export default function PredictionInfo({ dataUrl, predictions, forecast, task, modelName, dataName, onWindowExplain, windowExplainDisabled, bestVisualization, bestHeading, bestOptimize, bestMetrics }: Props) {
   const [textContent, setTextContent] = useState<string | null>(null);
 
   useEffect(() => {
@@ -571,7 +582,56 @@ export default function PredictionInfo({ dataUrl, predictions, forecast, task, m
     }
   }, [task, dataUrl]);
 
-  // Image and text get labelled Input / Output columns with a divider between them.
+  if (task === "image") {
+    const ranked = [...(predictions ?? [])]
+      .sort((a, b) => b.probability - a.probability)
+      .slice(0, 3);
+
+    return (
+      <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
+        <ModelHeader task={task} modelName={modelName} dataName={dataName} explainer={bestHeading} optimize={bestOptimize} />
+        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-3">
+          <section className="flex min-h-0 min-w-0 flex-col gap-1.5">
+            <h3 className={SECTION_LABEL}>Input</h3>
+            {dataUrl && <RetryImage src={dataUrl} alt="Original" className="min-h-0 w-full flex-1 rounded-lg object-cover" />}
+          </section>
+          <section className="flex min-h-0 min-w-0 flex-col gap-1.5 border-l border-gray-200 pl-3">
+            <h3 className={SECTION_LABEL}>Best Explainer</h3>
+            {bestVisualization}
+          </section>
+          <div className="grid min-h-0 min-w-0 grid-rows-2 gap-2 border-l border-gray-200 pl-3">
+            <section className="flex min-h-0 flex-col gap-1">
+              <h3 className={SECTION_LABEL}>Output</h3>
+              <ol className="grid min-h-0 flex-1 grid-rows-3 gap-1" aria-label="Top image predictions">
+                {ranked.map((prediction, index) => (
+                  <li
+                    key={prediction.class_name}
+                    className={`flex min-h-0 min-w-0 items-center gap-1.5 overflow-hidden rounded-lg px-2 ring-1 ring-inset [container-type:size] ${index === 0 ? "bg-blue-50 ring-blue-200" : "bg-gray-50 ring-gray-100"}`}
+                  >
+                    <span className={`grid h-[min(75cqh,1.4rem)] w-[min(75cqh,1.4rem)] shrink-0 place-items-center rounded-md text-[clamp(0.5rem,46cqh,0.875rem)] font-semibold leading-none tabular-nums ${index === 0 ? "bg-blue-600 text-white" : "bg-white text-gray-600"}`}>
+                      {index + 1}
+                    </span>
+                    <span title={prediction.class_name} className={`min-w-0 flex-1 truncate text-[clamp(0.625rem,min(53cqh,8cqw),1.125rem)] leading-tight ${index === 0 ? "font-semibold text-blue-950" : "text-gray-700"}`}>
+                      {prediction.class_name}
+                    </span>
+                    <span className={`shrink-0 text-[clamp(0.625rem,min(48cqh,7cqw),1rem)] font-semibold leading-none tabular-nums ${index === 0 ? "text-blue-700" : "text-gray-600"}`}>
+                      {prediction.probability.toFixed(1)}%
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+            <section className="flex min-h-0 flex-col gap-1 border-t border-gray-100 pt-1">
+              <h3 className={SECTION_LABEL}>Evaluation Metrics</h3>
+              {bestMetrics}
+            </section>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Text gets labelled Input / Output columns with a divider between them.
   // Time-series keeps its own layout: there the forecast chart is input and output at once.
   const split = task !== "timeseries";
 
@@ -580,17 +640,12 @@ export default function PredictionInfo({ dataUrl, predictions, forecast, task, m
       <ModelHeader task={task} modelName={modelName} dataName={dataName} />
       <div className={`flex gap-4 ${task === "timeseries" && forecast ? "flex-col" : ""}`}>
         {/* Original data display */}
-        {split && (task === "text" || dataUrl) && (
-          <div className={`space-y-1.5 ${task === "text" ? "w-[58%] min-w-0" : "flex-shrink-0"}`}>
+        {task === "text" && (
+          <div className="w-[58%] min-w-0 space-y-1.5">
             <p className={SECTION_LABEL}>Input</p>
-            {task === "image" && dataUrl && (
-              <RetryImage src={dataUrl} alt="Original" className="h-56 w-80 rounded-lg object-contain border bg-gray-50" />
-            )}
-            {task === "text" && (
-              <div className="max-h-40 w-full overflow-y-auto rounded-lg border bg-gray-50 p-2.5 font-hand font-light text-xl leading-snug text-gray-800">
-                {textContent || "Loading..."}
-              </div>
-            )}
+            <div className="max-h-40 w-full overflow-y-auto rounded-lg border bg-gray-50 p-2.5 font-hand font-light text-xl leading-snug text-gray-800">
+              {textContent || "Loading..."}
+            </div>
           </div>
         )}
         {task === "timeseries" &&
@@ -606,8 +661,8 @@ export default function PredictionInfo({ dataUrl, predictions, forecast, task, m
 
         {/* Predictions */}
         {predictions && predictions.length > 0 && (() => {
-          // Image classes are an unordered top-k out of 1000, so only the leaders matter.
-          const showAll = task !== "image" && predictions.length <= FULL_LIST_MAX;
+
+          const showAll = predictions.length <= FULL_LIST_MAX;
           const shown = showAll ? predictions : predictions.slice(0, 3);
           const numbered = showAll ? ordinalLevels(shown) : null;
           const levels = numbered ?? (showAll ? namedScaleLevels(shown) : null);
@@ -674,51 +729,6 @@ export default function PredictionInfo({ dataUrl, predictions, forecast, task, m
                             </div>
                           </>
                         )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : task === "image" ? (
-                // Ranked cards rather than bars: with only the leaders out of 1000 shown,
-                // the bars' length mostly read as "small" for everything below #1.
-                // flex-1 stretches the row to the input image's height. Cards stay white
-                // with dark text; colour marks only the top pick and the probability bar.
-                <div
-                  className="flex-1 grid gap-2"
-                  style={{ gridTemplateColumns: `repeat(${rows.length}, minmax(0, 1fr))` }}
-                >
-                  {rows.map((pred, i) => {
-                    const top = i === topIdx;
-                    return (
-                      <div
-                        key={i}
-                        title={pred.class_name}
-                        className={`flex flex-col rounded-xl bg-white p-3 ${
-                          top ? "border-2 border-blue-500 shadow-sm" : "border border-gray-200"
-                        }`}
-                      >
-                        <span
-                          className={`self-start rounded-md px-1.5 py-0.5 text-[11px] font-bold leading-none ${
-                            top ? "bg-blue-500 text-white" : "bg-gray-100 text-gray-500"
-                          }`}
-                        >
-                          #{i + 1}
-                        </span>
-                        <div className="mt-2 text-base font-semibold leading-snug text-gray-800 line-clamp-2 break-words">
-                          {pred.class_name}
-                        </div>
-                        <div className="mt-auto pt-2">
-                          <div className={`text-2xl font-bold tabular-nums leading-none ${top ? "text-blue-600" : "text-gray-700"}`}>
-                            {pred.probability.toFixed(1)}
-                            <span className="ml-0.5 text-sm font-semibold text-gray-400">%</span>
-                          </div>
-                          <div className="mt-2 h-1.5 rounded-full bg-gray-100 overflow-hidden">
-                            <div
-                              className={`h-full rounded-full ${top ? "bg-blue-500" : "bg-gray-400"}`}
-                              style={{ width: `${Math.min(pred.probability, 100)}%` }}
-                            />
-                          </div>
-                        </div>
                       </div>
                     );
                   })}

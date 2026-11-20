@@ -1,10 +1,12 @@
 "use client";
-import { useState, useCallback, useRef, useEffect } from "react";
+import { type ReactNode, useState, useCallback, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { ExplainerResult, TaskType } from "@/lib/types";
 import { isMetricMissing, metricsForTask } from "@/lib/metrics";
 import RetryImage from "./RetryImage";
+
+export type ResultCardLayout = (parts: { visualization: ReactNode; heading: ReactNode; optimize: ReactNode; metrics: ReactNode }) => ReactNode;
 
 interface Props {
   result: ExplainerResult;
@@ -14,11 +16,12 @@ interface Props {
   modelName?: string;
   dataUrl?: string | null;
   isExpanded?: boolean;
+  renderLayout?: ResultCardLayout;
 }
 
 const BAR_HEIGHTS = [45, 85, 35, 100, 60, 75, 40, 90, 55, 70];
 
-export default function ResultCard({ result, task, activeMetrics, metricWeights = {}, modelName, dataUrl, isExpanded }: Props) {
+export default function ResultCard({ result, task, activeMetrics, metricWeights = {}, modelName, dataUrl, isExpanded, renderLayout }: Props) {
   const [showZoom, setShowZoom] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -53,40 +56,6 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
   }, []);
 
   const handleMouseUp = useCallback(() => { dragRef.current = null; }, []);
-  const [cardZoom, setCardZoom] = useState(1);
-  const [cardOrigin, setCardOrigin] = useState("center");
-  const [cardPan, setCardPan] = useState({ x: 0, y: 0 });
-  const cardDragRef = useRef<{ sx: number; sy: number; px: number; py: number } | null>(null);
-  const cardImgRef = useRef<HTMLDivElement>(null);
-
-  const getOriginFromEvent = (e: React.MouseEvent) => {
-    const rect = cardImgRef.current?.getBoundingClientRect();
-    if (!rect) return "center";
-    const x = ((e.clientX - rect.left) / rect.width) * 100;
-    const y = ((e.clientY - rect.top) / rect.height) * 100;
-    return `${x}% ${y}%`;
-  };
-
-  const handleCardClick = useCallback((e: React.MouseEvent) => {
-    setCardOrigin(getOriginFromEvent(e));
-    setCardZoom((z) => {
-      const next = Math.min(4, z + 0.5);
-      return next;
-    });
-  }, []);
-
-  const handleCardWheel = useCallback((e: React.WheelEvent) => {
-    e.stopPropagation();
-    const rect = cardImgRef.current?.getBoundingClientRect();
-    if (rect) {
-      const x = ((e.clientX - rect.left) / rect.width) * 100;
-      const y = ((e.clientY - rect.top) / rect.height) * 100;
-      setCardOrigin(`${x}% ${y}%`);
-    }
-    setCardZoom((z) => Math.min(4, Math.max(1, z - e.deltaY * 0.002)));
-  }, []);
-
-  const resetCardZoom = useCallback(() => { setCardZoom(1); setCardOrigin("center"); setCardPan({ x: 0, y: 0 }); }, []);
 
   const isCompleted = result.status === "completed";
   const isNotSupported = result.status === "not_supported";
@@ -95,6 +64,8 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
 
   // Every metric the backend computes for this task gets its own row. A metric the
   // backend could not produce for this explainer counts as 0 and is flagged as such.
+  const compactMetrics = task === "image";
+  const totalWeight = Object.values(metricWeights).reduce((sum, weight) => sum + weight, 0);
   const metrics = metricsForTask(task).map((def) => ({
     key: def.key,
     label: def.label,
@@ -102,273 +73,264 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
     missing: isMetricMissing(result, def),
   }));
 
-  return (
-    <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden flex flex-col h-full">
-      {/* Zoom modal */}
-      {mounted && showZoom && zoomUrl && createPortal(
-        <div
-          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center overflow-hidden"
-          onClick={() => { setShowZoom(false); setZoom(1); setPan({ x: 0, y: 0 }); }}
-          onWheel={handleWheel}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
-          onMouseLeave={handleMouseUp}
-          style={{ cursor: dragRef.current ? "grabbing" : "grab" }}
-        >
-          <button
-            onClick={(e) => { e.stopPropagation(); setShowZoom(false); setZoom(1); setPan({ x: 0, y: 0 }); }}
-            className="absolute top-4 right-4 text-white bg-black/40 hover:bg-black/60 rounded-full w-8 h-8 flex items-center justify-center transition-colors z-10"
-          >
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-          <RetryImage
-            src={zoomUrl}
-            alt={result.display_name}
-            onMouseDown={handleMouseDown}
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-              transformOrigin: "center",
-              transition: dragRef.current ? "none" : "transform 0.1s",
-              maxWidth: "90vw",
-              maxHeight: "90vh",
-              objectFit: "contain",
-              userSelect: "none",
-            }}
-          />
-        </div>,
-        document.body
+  const zoomModal = mounted && showZoom && zoomUrl && createPortal(
+    <div
+      className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center overflow-hidden"
+      onClick={() => { setShowZoom(false); setZoom(1); setPan({ x: 0, y: 0 }); }}
+      onWheel={handleWheel}
+      onMouseMove={handleMouseMove}
+      onMouseUp={handleMouseUp}
+      onMouseLeave={handleMouseUp}
+      style={{ cursor: dragRef.current ? "grabbing" : "grab" }}
+    >
+      <button
+        onClick={(e) => { e.stopPropagation(); setShowZoom(false); setZoom(1); setPan({ x: 0, y: 0 }); }}
+        className="absolute top-4 right-4 text-white bg-black/40 hover:bg-black/60 rounded-full w-8 h-8 flex items-center justify-center transition-colors z-10"
+      >
+        <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
+      <RetryImage
+        src={zoomUrl}
+        alt={result.display_name}
+        onMouseDown={handleMouseDown}
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+          transformOrigin: "center",
+          transition: dragRef.current ? "none" : "transform 0.1s",
+          maxWidth: "90vw",
+          maxHeight: "90vh",
+          objectFit: "contain",
+          userSelect: "none",
+        }}
+      />
+    </div>,
+    document.body
+  );
+
+  const visualization = (
+    <div className={`relative ${task === "image" ? "min-h-0 flex-1 bg-white" : task === "text" ? "h-[380px] min-h-0 bg-gray-50" : "flex-shrink-0 flex-1 min-h-0 bg-gray-50"}`}>
+      {result.rank != null && (
+        <div className="absolute top-2 left-2 z-10 w-7 h-7 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center shadow">
+          #{result.rank}
+        </div>
       )}
-
-      {/* Text asks for a tall token heatmap but must still be allowed to shrink: with
-          flex-shrink-0 a fixed 380px pushed the metric rows past the bottom of the card,
-          where overflow-hidden simply cut them off. */}
-      <div className={`relative bg-gray-50 ${task === "text" ? "h-[380px] min-h-0" : "flex-shrink-0 flex-1 min-h-0"}`}>
-        {result.rank != null && (
-          <div className="absolute top-2 left-2 z-10 w-7 h-7 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center shadow">
-            #{result.rank}
-          </div>
-        )}
-        {isCompleted && result.visualization_url && (
-          <>
-            <div
-              ref={cardImgRef}
-              className="w-full h-full overflow-hidden"
-              onClick={(e) => { if (!cardDragRef.current) handleCardClick(e); }}
-              onWheel={handleCardWheel}
-              onDoubleClick={(e) => { e.stopPropagation(); setShowZoom(true); setZoom(1); setPan({ x: 0, y: 0 }); resetCardZoom(); }}
-              onContextMenu={(e) => { e.preventDefault(); resetCardZoom(); }}
-              onMouseDown={(e) => {
-                if (cardZoom <= 1) return;
-                e.preventDefault();
-                cardDragRef.current = { sx: e.clientX, sy: e.clientY, px: cardPan.x, py: cardPan.y };
-              }}
-              onMouseMove={(e) => {
-                if (!cardDragRef.current) return;
-                setCardPan({
-                  x: cardDragRef.current.px + (e.clientX - cardDragRef.current.sx),
-                  y: cardDragRef.current.py + (e.clientY - cardDragRef.current.sy),
-                });
-              }}
-              onMouseUp={() => { cardDragRef.current = null; }}
-              onMouseLeave={() => { cardDragRef.current = null; }}
-              style={{ cursor: cardZoom > 1 ? (cardDragRef.current ? "grabbing" : "grab") : "zoom-in" }}
+      {isCompleted && result.visualization_url && (
+        <>
+          <RetryImage
+            src={result.visualization_url}
+            alt={result.display_name}
+            className={task === "image" ? "mx-auto block h-full w-auto max-w-full object-contain" : "w-full h-full object-contain"}
+            draggable={false}
+          />
+          {/* Unified action buttons — all tasks */}
+          <div className="absolute bottom-2 right-2 flex items-center gap-1">
+            {/* Expand (full screen modal) */}
+            <button
+              onClick={() => { setShowZoom(true); setZoom(1); setPan({ x: 0, y: 0 }); }}
+              className="bg-white/90 hover:bg-white rounded-md p-1 text-gray-600 hover:text-blue-700 shadow-sm transition-colors"
+              title="Expand to full screen"
             >
-              <RetryImage
-                src={result.visualization_url}
-                alt={result.display_name}
-                className="w-full h-full object-contain"
-                style={{
-                  transform: `translate(${cardPan.x}px, ${cardPan.y}px) scale(${cardZoom})`,
-                  transformOrigin: cardOrigin,
-                  transition: cardDragRef.current ? "none" : "transform 0.15s",
-                }}
-                draggable={false}
-              />
-            </div>
-            {/* Zoom indicator + reset */}
-            {cardZoom > 1 && (
-              <button
-                onClick={resetCardZoom}
-                className="absolute top-2 right-2 z-10 bg-black/50 hover:bg-black/70 text-white rounded-md px-1.5 py-0.5 text-[10px] font-mono transition-colors"
-                title="Reset zoom"
-              >
-                {Math.round(cardZoom * 100)}% ✕
-              </button>
-            )}
-            {/* Unified action buttons — all tasks */}
-            <div className="absolute bottom-2 right-2 flex items-center gap-1">
-              {/* Expand (full screen modal) */}
-              <button
-                onClick={() => { setShowZoom(true); setZoom(1); setPan({ x: 0, y: 0 }); }}
-                className="bg-white/90 hover:bg-white rounded-md p-1 text-gray-600 hover:text-blue-700 shadow-sm transition-colors"
-                title="Expand to full screen"
-              >
-                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5v-4m0 4h-4m4 0l-5-5" />
-                </svg>
-              </button>
-              {/* Download */}
-              <a
-                href={task === "timeseries" ? result.visualization_url.replace(".png", "_bundle.zip") : (result.visualization_url ?? "")}
-                download={task === "timeseries" ? `${result.explainer_name}_attribution.zip` : `${result.explainer_name}_xai_result.png`}
-                className="bg-white/90 hover:bg-white rounded-md p-1 text-gray-600 hover:text-blue-700 shadow-sm transition-colors"
-                title={task === "timeseries" ? "Download ZIP (graphs + Excel)" : "Download image"}
-              >
-                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                </svg>
-              </a>
-            </div>
-          </>
-        )}
-        {isCompleted && task === "text" && result.token_attributions && (
-          <div className="absolute bottom-0 left-0 right-0 bg-white/90 p-2 max-h-[50%] overflow-y-auto">
-            <div className="flex flex-wrap gap-0.5">
-              {result.token_attributions.map((ta, i) => (
-                <span
-                  key={i}
-                  className="px-0.5 py-px rounded text-[10px]"
-                  style={{
-                    backgroundColor: `rgba(239, 68, 68, ${Math.min(ta.score, 1) * 0.7})`,
-                    color: ta.score > 0.5 ? "white" : "inherit",
-                  }}
-                  title={`${ta.token}: ${ta.score.toFixed(3)}`}
-                >
-                  {ta.token}
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
-        {isNotSupported && (
-          <div className="w-full h-full flex flex-col items-center justify-center text-gray-400 p-4">
-            <svg className="w-8 h-8 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
-            </svg>
-            <span className="text-xs text-center font-medium text-red-500">Not Supported</span>
-          </div>
-        )}
-        {isFailed && (
-          <div className="w-full h-full flex flex-col items-center justify-center text-red-400 p-4">
-            <svg className="w-8 h-8 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-            </svg>
-            <span className="text-xs text-center">Error</span>
-            {result.error_message && (
-              <span className="text-xs text-center text-gray-400 mt-1 line-clamp-2">{result.error_message}</span>
-            )}
-          </div>
-        )}
-        {isRunning && (
-          <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-gradient-to-b from-gray-50 to-blue-50">
-            {/* Triple concentric spinning rings */}
-            <div className="relative w-16 h-16 flex items-center justify-center">
-              <div
-                className="absolute inset-0 rounded-full border-2 border-transparent border-t-blue-200 border-r-blue-200 animate-spin"
-                style={{ animationDuration: "3s" }}
-              />
-              <div
-                className="absolute inset-[5px] rounded-full border-2 border-transparent border-t-blue-400 border-l-blue-400 animate-spin"
-                style={{ animationDuration: "1.5s", animationDirection: "reverse" }}
-              />
-              <div
-                className="absolute inset-[10px] rounded-full border-2 border-transparent border-t-blue-600 animate-spin"
-                style={{ animationDuration: "0.75s" }}
-              />
-              <div className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
-            </div>
-
-            {/* Equalizer bars */}
-            <div className="flex items-end gap-px" style={{ height: "22px" }}>
-              {BAR_HEIGHTS.map((h, i) => (
-                <div
-                  key={i}
-                  className="w-1.5 rounded-t-sm animate-bounce"
-                  style={{
-                    height: `${h}%`,
-                    backgroundColor: `rgba(59, 130, 246, ${0.2 + i * 0.08})`,
-                    animationDelay: `${i * 65}ms`,
-                    animationDuration: `${520 + (i % 4) * 130}ms`,
-                  }}
-                />
-              ))}
-            </div>
-
-            {/* Real step from backend */}
-            <span className="text-[10px] font-mono text-blue-400 tracking-wide w-full text-center px-2">
-              {result.current_step ?? "Explaining..."}
-            </span>
-          </div>
-        )}
-      </div>
-
-      <div className="p-3 flex-shrink-0">
-        <div className="flex items-center justify-between gap-1">
-          <h4 className="text-base font-semibold text-gray-800 truncate">{result.display_name}</h4>
-          {isCompleted && modelName && dataUrl && (
-            <Link
-              href={(() => {
-                const p = new URLSearchParams({
-                  task, model: modelName,
-                  explainer: result.explainer_name,
-                  data_url: dataUrl,
-                  ...(result.visualization_url ? { viz_url: result.visualization_url } : {}),
-                  ...(result.mu_fidelity != null ? { mu_fidelity: String(result.mu_fidelity) } : {}),
-                  ...(result.abpc != null ? { abpc: String(result.abpc) } : {}),
-                  ...(result.sensitivity != null ? { sensitivity: String(result.sensitivity) } : {}),
-                  ...(result.complexity != null ? { complexity: String(result.complexity) } : {}),
-                });
-                return `/optimizer?${p.toString()}`;
-              })()}
-              title="Open in Optimizer"
-              prefetch={false}
-              className="flex-shrink-0 flex items-center gap-0.5 text-xs font-semibold text-white bg-blue-400 hover:bg-blue-300 active:translate-y-0.5 active:shadow-none rounded px-2 py-1 transition-all shadow-[0_3px_0_#3b82f6]"
-            >
-              <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5v-4m0 4h-4m4 0l-5-5" />
               </svg>
-              Optimize
-            </Link>
+            </button>
+            {/* Download */}
+            <a
+              href={task === "timeseries" ? result.visualization_url.replace(".png", "_bundle.zip") : (result.visualization_url ?? "")}
+              download={task === "timeseries" ? `${result.explainer_name}_attribution.zip` : `${result.explainer_name}_xai_result.png`}
+              className="bg-white/90 hover:bg-white rounded-md p-1 text-gray-600 hover:text-blue-700 shadow-sm transition-colors"
+              title={task === "timeseries" ? "Download ZIP (graphs + Excel)" : "Download image"}
+            >
+              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+              </svg>
+            </a>
+          </div>
+        </>
+      )}
+      {isCompleted && task === "text" && result.token_attributions && (
+        <div className="absolute bottom-0 left-0 right-0 bg-white/90 p-2 max-h-[50%] overflow-y-auto">
+          <div className="flex flex-wrap gap-0.5">
+            {result.token_attributions.map((ta, i) => (
+              <span
+                key={i}
+                className="px-0.5 py-px rounded text-[10px]"
+                style={{
+                  backgroundColor: `rgba(239, 68, 68, ${Math.min(ta.score, 1) * 0.7})`,
+                  color: ta.score > 0.5 ? "white" : "inherit",
+                }}
+                title={`${ta.token}: ${ta.score.toFixed(3)}`}
+              >
+                {ta.token}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+      {isNotSupported && (
+        <div className="w-full h-full flex flex-col items-center justify-center text-gray-400 p-4">
+          <svg className="w-8 h-8 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
+          </svg>
+          <span className="text-xs text-center font-medium text-red-500">Not Supported</span>
+        </div>
+      )}
+      {isFailed && (
+        <div className="w-full h-full flex flex-col items-center justify-center text-red-400 p-4">
+          <svg className="w-8 h-8 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+          </svg>
+          <span className="text-xs text-center">Error</span>
+          {result.error_message && (
+            <span className="text-xs text-center text-gray-400 mt-1 line-clamp-2">{result.error_message}</span>
           )}
         </div>
-        {isCompleted && (
-          <div className={`flex flex-col ${isExpanded ? "mt-1 gap-0.5" : "mt-2 gap-1"}`}>
-            {metrics.map((m) => {
-              const isRanked = activeMetrics.includes(m.key);
-              const total = Object.values(metricWeights).reduce((s, v) => s + v, 0);
-              const pct = isRanked && metricWeights[m.key] != null && total > 0
-                ? Math.round((metricWeights[m.key] / total) * 100)
-                : null;
-              return (
-                <div key={m.key} className={`flex items-center justify-between rounded-lg ${isExpanded ? "px-2 py-1" : "px-2.5 py-1.5"} ${isRanked ? "bg-gray-50 border border-gray-200" : "bg-white border border-gray-100"}`}>
-                  <p className={`flex items-center gap-1 font-medium ${isRanked ? "text-gray-700" : "text-gray-400"} ${isExpanded ? "text-sm" : "text-base"}`}>
-                    {m.label}
-                    <svg className={`w-4 h-4 flex-shrink-0 ${isRanked ? "text-gray-500" : "text-gray-300"}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19V5M5 12l7-7 7 7" />
-                    </svg>
-                    {pct !== null && (
-                      <span className="text-xs text-gray-400 font-normal">{pct}%</span>
-                    )}
-                  </p>
-                  <span
-                    className={`font-mono text-center py-0.5 rounded ${isExpanded ? "text-xs w-14" : "text-base w-20"} ${
-                      m.missing ? "text-gray-400 italic" : isRanked ? "text-gray-800 font-semibold" : "text-gray-300"
-                    }`}
-                    title={m.missing
-                      ? `${m.label} is not available for ${result.display_name} — counted as 0`
-                      : undefined}
-                  >
-                    {m.value.toFixed(3)}
-                    {m.missing && <span className="ml-0.5 not-italic text-[10px] align-super">n/a</span>}
-                  </span>
-                </div>
-              );
-            })}
+      )}
+      {isRunning && (
+        <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-gradient-to-b from-gray-50 to-blue-50">
+          {/* Triple concentric spinning rings */}
+          <div className="relative w-16 h-16 flex items-center justify-center">
+            <div
+              className="absolute inset-0 rounded-full border-2 border-transparent border-t-blue-200 border-r-blue-200 animate-spin"
+              style={{ animationDuration: "3s" }}
+            />
+            <div
+              className="absolute inset-[5px] rounded-full border-2 border-transparent border-t-blue-400 border-l-blue-400 animate-spin"
+              style={{ animationDuration: "1.5s", animationDirection: "reverse" }}
+            />
+            <div
+              className="absolute inset-[10px] rounded-full border-2 border-transparent border-t-blue-600 animate-spin"
+              style={{ animationDuration: "0.75s" }}
+            />
+            <div className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
           </div>
-        )}
+
+          {/* Equalizer bars */}
+          <div className="flex items-end gap-px" style={{ height: "22px" }}>
+            {BAR_HEIGHTS.map((h, i) => (
+              <div
+                key={i}
+                className="w-1.5 rounded-t-sm animate-bounce"
+                style={{
+                  height: `${h}%`,
+                  backgroundColor: `rgba(59, 130, 246, ${0.2 + i * 0.08})`,
+                  animationDelay: `${i * 65}ms`,
+                  animationDuration: `${520 + (i % 4) * 130}ms`,
+                }}
+              />
+            ))}
+          </div>
+
+          {/* Real step from backend */}
+          <span className="text-[10px] font-mono text-blue-400 tracking-wide w-full text-center px-2">
+            {result.current_step ?? "Explaining..."}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+
+  const heading = <h4 className={`truncate font-semibold text-gray-800 ${renderLayout ? "text-lg" : "text-base"}`}>{result.display_name}</h4>;
+
+  const optimize = isCompleted && modelName && dataUrl ? (
+    <Link
+      href={(() => {
+        const p = new URLSearchParams({
+          task, model: modelName,
+          explainer: result.explainer_name,
+          data_url: dataUrl,
+          ...(result.visualization_url ? { viz_url: result.visualization_url } : {}),
+          ...(result.mu_fidelity != null ? { mu_fidelity: String(result.mu_fidelity) } : {}),
+          ...(result.abpc != null ? { abpc: String(result.abpc) } : {}),
+          ...(result.sensitivity != null ? { sensitivity: String(result.sensitivity) } : {}),
+          ...(result.complexity != null ? { complexity: String(result.complexity) } : {}),
+        });
+        return `/optimizer?${p.toString()}`;
+      })()}
+      title="Open in Optimizer"
+      prefetch={false}
+      className="flex-shrink-0 flex items-center gap-0.5 text-xs font-semibold text-white bg-blue-400 hover:bg-blue-300 active:translate-y-0.5 active:shadow-none rounded px-2 py-1 transition-all shadow-[0_3px_0_#3b82f6]"
+    >
+      <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+      </svg>
+      Optimize
+    </Link>
+  ) : null;
+
+  const metricGrid = isCompleted && (
+    <div className={compactMetrics ? `grid grid-cols-2 ${renderLayout ? "min-h-0 flex-1 grid-rows-2 gap-1" : "mt-2 gap-1.5"}` : `flex flex-col ${isExpanded ? "mt-1 gap-0.5" : "mt-2 gap-1"}`}>
+      {metrics.map((m) => {
+        const isRanked = activeMetrics.includes(m.key);
+        const pct = isRanked && metricWeights[m.key] != null && totalWeight > 0
+          ? Math.round((metricWeights[m.key] / totalWeight) * 100)
+          : null;
+
+        if (compactMetrics) {
+          return (
+            <div
+              key={m.key}
+              className={`flex min-w-0 flex-col justify-center rounded-md border px-1.5 ${renderLayout ? "min-h-0 overflow-hidden [container-type:size]" : "py-1"} ${isRanked ? "border-slate-200 bg-slate-50" : "border-gray-100 bg-white"}`}
+              title={m.missing ? `${m.label} is unavailable — counted as 0` : `${m.label} · higher is better`}
+            >
+              <div className={`font-medium leading-tight ${renderLayout ? "truncate text-[clamp(0.6875rem,min(32cqh,11cqw),0.9375rem)]" : "break-words text-[10px]"} ${isRanked ? "text-slate-600" : "text-gray-500"}`}>
+                {m.label}
+              </div>
+              <div className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-1">
+                <span className={`font-mono font-semibold leading-tight ${renderLayout ? "text-[clamp(0.8125rem,min(40cqh,16cqw),1.25rem)]" : "text-xs"} ${m.missing || !isRanked ? "text-gray-500" : "text-slate-900"}`}>
+                  {m.missing ? "n/a" : m.value.toFixed(3)}
+                </span>
+                {pct !== null && <span className={`leading-tight text-slate-500 ${renderLayout ? "text-[clamp(0.6875rem,min(25cqh,9cqw),0.8125rem)]" : "text-[10px]"}`} title={`Ranking weight ${pct}%`}>{pct}%</span>}
+              </div>
+            </div>
+          );
+        }
+
+        return (
+          <div key={m.key} className={`flex items-center justify-between rounded-lg ${isExpanded ? "px-2 py-1" : "px-2.5 py-1.5"} ${isRanked ? "bg-gray-50 border border-gray-200" : "bg-white border border-gray-100"}`}>
+            <p className={`flex items-center gap-1 font-medium ${isRanked ? "text-gray-700" : "text-gray-400"} ${isExpanded ? "text-sm" : "text-base"}`}>
+              {m.label}
+              <svg className={`w-4 h-4 flex-shrink-0 ${isRanked ? "text-gray-500" : "text-gray-300"}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19V5M5 12l7-7 7 7" />
+              </svg>
+              {pct !== null && (
+                <span className="text-xs text-gray-400 font-normal">{pct}%</span>
+              )}
+            </p>
+            <span
+              className={`font-mono text-center py-0.5 rounded ${isExpanded ? "text-xs w-14" : "text-base w-20"} ${
+                m.missing ? "text-gray-400 italic" : isRanked ? "text-gray-800 font-semibold" : "text-gray-300"
+              }`}
+              title={m.missing
+                ? `${m.label} is not available for ${result.display_name} — counted as 0`
+                : undefined}
+            >
+              {m.value.toFixed(3)}
+              {m.missing && <span className="ml-0.5 not-italic text-[10px] align-super">n/a</span>}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  if (renderLayout) {
+    return <>{zoomModal}{renderLayout({ visualization, heading, optimize, metrics: metricGrid })}</>;
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+      {zoomModal}
+      {visualization}
+      <div className="shrink-0 p-3">
+        <div className="flex items-center justify-between gap-1">
+          {heading}
+          {optimize}
+        </div>
+        {metricGrid}
       </div>
     </div>
   );

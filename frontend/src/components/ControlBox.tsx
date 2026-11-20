@@ -56,9 +56,9 @@ export default function ControlBox({
   }, [gearOpen]);
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-3 shadow-sm space-y-3">
+    <div className="flex min-h-48 flex-1 flex-col gap-3 rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
       {/* Explainers header */}
-      <div className="flex items-center justify-between">
+      <div className="flex shrink-0 items-center justify-between">
         <span className="text-sm font-semibold text-gray-400 uppercase tracking-wide">Explainers</span>
         <div className="flex items-center gap-2">
           <button
@@ -74,7 +74,7 @@ export default function ControlBox({
       </div>
 
       {/* Explainer list — sorted by rank, scrollable */}
-      <div className="flex flex-col gap-1 max-h-24 overflow-y-auto pr-0.5">
+      <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pr-0.5">
         {[...explainers]
           .sort((a, b) => {
             const ra = resultMap.get(a)?.rank ?? 999;
@@ -91,7 +91,7 @@ export default function ControlBox({
               <button
                 key={name}
                 onClick={() => onToggleHidden(name)}
-                className={`flex items-center gap-2 text-sm font-medium px-2 py-1.5 rounded-lg border transition-all text-left ${
+                className={`flex shrink-0 items-center gap-2 text-sm font-medium px-2 py-1.5 rounded-lg border transition-all text-left ${
                   isHidden ? "opacity-40 line-through border-gray-200 bg-gray-50 text-gray-400" : styles.block
                 }`}
                 title={isHidden ? "Click to show" : (result?.current_step ?? status)}
@@ -109,10 +109,10 @@ export default function ControlBox({
       </div>
 
       {/* Divider */}
-      <div className="border-t border-gray-100" />
+      <div className="shrink-0 border-t border-gray-100" />
 
       {/* Ranking weights */}
-      <div>
+      <div className="shrink-0">
         {/* Header row */}
         <div className="flex items-center justify-between mb-2">
           <span className="text-sm font-semibold text-gray-400 uppercase tracking-wide">Ranking Metric</span>
@@ -222,11 +222,11 @@ export default function ControlBox({
           </div>
         </div>
 
-        {/* 3 metric toggle buttons */}
+        {/* Metric toggle buttons */}
         {(() => {
           const activeCount = metricLabels.filter(({ key }) => (metricWeights[key] ?? 0) > 0).length;
           return (
-            <div className="flex gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
               {metricLabels.map(({ key, label }) => {
                 const active = (metricWeights[key] ?? 0) > 0;
                 const isLast = active && activeCount === 1;

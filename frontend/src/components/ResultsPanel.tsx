@@ -4,7 +4,7 @@ import { ExplainerResult, JobStatus, TaskType } from "@/lib/types";
 import {
   DEFAULT_METRIC_WEIGHTS, MetricDef, getMetricValues, metricsForTask,
 } from "@/lib/metrics";
-import ResultCard from "./ResultCard";
+import ResultCard, { type ResultCardLayout } from "./ResultCard";
 import ProgressIndicator from "./ProgressIndicator";
 
 interface Props {
@@ -18,6 +18,7 @@ interface Props {
   onWeightChange?: (metric: string, value: number) => void;
   onResetWeights?: () => void;
   className?: string;
+  imagePredictionPanel?: ResultCardLayout;
 }
 
 // context_labels are "YYYY-MM-DD HH:MM" (backend/tasks/timeseries.py); the explained
@@ -264,7 +265,7 @@ function WeightControls({ metricWeights, onWeightChange, onResetWeights, metricD
   );
 }
 
-export default function ResultsPanel({ results, task, job, loading, hiddenExplainers = [], metricWeights = DEFAULT_METRIC_WEIGHTS, onWeightChange, onResetWeights, className }: Props) {
+export default function ResultsPanel({ results, task, job, loading, hiddenExplainers = [], metricWeights = DEFAULT_METRIC_WEIGHTS, onWeightChange, onResetWeights, className, imagePredictionPanel }: Props) {
   const [expanded, setExpanded] = useState(false);
 
   const handleWeightChange = onWeightChange ?? (() => {});
@@ -308,6 +309,11 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
     ...rerank(visibleResults, metricWeights, task).filter((r) => r.status !== "failed"),
     ...currentPlaceholder,
   ];
+
+  const topExplainer = imagePredictionPanel && rankedResults[0]?.status === "completed"
+    ? rankedResults[0]
+    : null;
+  const candidates = topExplainer ? rankedResults.slice(1) : rankedResults;
 
   const inputRange = task === "timeseries" ? formatContextRange(job?.forecast?.context_labels) : null;
   const inputSpan = task === "timeseries" ? formatContextSpan(job?.forecast?.context_labels) : null;
@@ -362,7 +368,7 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
     );
   }
 
-  const cardContainerClass = task === "text" ? "" : task === "timeseries" ? "flex-1 min-h-0" : "h-[485px]";
+  const cardContainerClass = task === "text" ? "" : task === "timeseries" ? "flex-1 min-h-0" : "h-[485px] shrink-0";
   const cardContainerStyle = task === "text" ? { height: TEXT_CARD_HEIGHT } : undefined;
   // How many cards fit before the strip scrolls horizontally. Text gets 3: a token
   // heatmap needs the width to stay readable, and there is now one metric row per
@@ -372,31 +378,54 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
 
   return (
     <div className={`flex flex-col${className ? ` ${className}` : ""}`}>
-      <ProgressIndicator job={job} loading={loading} />
-      <div className="flex items-center justify-between mb-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <h3 className="text-base font-semibold text-gray-700 flex-shrink-0">
-            Explanation Results
-          </h3>
-          {inputRange && <InputRangeBadge range={inputRange} span={inputSpan} className="text-base" />}
+      {imagePredictionPanel && (
+        <div className="mb-3 min-h-0 flex-[1.1]">
+          {topExplainer ? (
+            <ResultCard
+              key={topExplainer.explainer_name}
+              result={topExplainer}
+              task={task}
+              activeMetrics={activeMetrics}
+              metricWeights={metricWeights}
+              modelName={job?.model_name}
+              dataUrl={job?.original_data_url}
+              renderLayout={imagePredictionPanel}
+            />
+          ) : imagePredictionPanel({
+            visualization: <p className="text-sm text-gray-500">{loading ? "Waiting for results…" : "No completed explainer"}</p>,
+            heading: null,
+            optimize: null,
+            metrics: null,
+          })}
         </div>
-        <button
-          onClick={() => setExpanded(true)}
-          className="flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700 border border-blue-200 rounded-md px-2 py-0.5"
-        >
-          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5v-4m0 4h-4m4 0l-5-5" />
-          </svg>
-          Expand ({rankedResults.length})
-        </button>
-      </div>
-      <div className={`flex gap-3 overflow-x-auto pb-2 ${cardContainerClass}`} style={cardContainerStyle}>
-        {rankedResults.map((r, i) => (
-          <div key={r.explainer_name} className="animate-card-in flex-shrink-0 h-full" style={{ width: cardWidth, animationDelay: `${i * 60}ms` }}>
-            <ResultCard result={r} task={task} activeMetrics={activeMetrics} metricWeights={metricWeights} modelName={job?.model_name} dataUrl={job?.original_data_url} />
+      )}
+      <ProgressIndicator job={job} loading={loading} />
+      <section className={imagePredictionPanel ? "flex min-h-0 min-w-0 flex-1 flex-col rounded-xl border border-gray-200 bg-white p-3 shadow-sm" : "flex min-h-0 flex-1 flex-col"}>
+        <div className="flex shrink-0 items-center justify-between mb-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <h3 className="text-base font-semibold text-gray-700 flex-shrink-0">
+              {imagePredictionPanel ? "Other Explainers" : "Explanation Results"}
+            </h3>
+            {inputRange && <InputRangeBadge range={inputRange} span={inputSpan} className="text-base" />}
           </div>
-        ))}
-      </div>
+          <button
+            onClick={() => setExpanded(true)}
+            className="flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700 border border-blue-200 rounded-md px-2 py-0.5"
+          >
+            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5v-4m0 4h-4m4 0l-5-5" />
+            </svg>
+            Expand ({rankedResults.length})
+          </button>
+        </div>
+        <div className={imagePredictionPanel ? "flex min-h-0 flex-1 gap-3 overflow-x-auto overflow-y-hidden pb-2" : `flex gap-3 overflow-x-auto pb-2 ${cardContainerClass}`} style={cardContainerStyle}>
+          {candidates.map((r, i) => (
+            <div key={r.explainer_name} className="animate-card-in h-full min-w-0 shrink-0" style={{ width: cardWidth, animationDelay: `${i * 60}ms` }}>
+              <ResultCard result={r} task={task} activeMetrics={activeMetrics} metricWeights={metricWeights} modelName={job?.model_name} dataUrl={job?.original_data_url} />
+            </div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

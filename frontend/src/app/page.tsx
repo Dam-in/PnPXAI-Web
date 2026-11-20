@@ -4,6 +4,7 @@ import { TaskType } from "@/lib/types";
 import { DEFAULT_METRIC_WEIGHTS } from "@/lib/metrics";
 import TaskSelector from "@/components/TaskSelector";
 import ModelDataSelector from "@/components/ModelDataSelector";
+import type { ResultCardLayout } from "@/components/ResultCard";
 import PredictionInfo from "@/components/PredictionInfo";
 import ResultsPanel from "@/components/ResultsPanel";
 import ControlBox from "@/components/ControlBox";
@@ -225,6 +226,23 @@ export default function Home() {
 
   const busy = loading || starting;
 
+  const renderPredictionPanel: ResultCardLayout = ({ visualization, heading, optimize, metrics }) => (job?.predictions || job?.forecast) ? (
+    <PredictionInfo
+      dataUrl={job.original_data_url}
+      predictions={job.predictions}
+      forecast={job.forecast}
+      task={job.task}
+      modelName={job.model_name}
+      dataName={dataName}
+      onWindowExplain={handleWindowExplain}
+      windowExplainDisabled={busy}
+      bestVisualization={visualization}
+      bestHeading={heading}
+      bestOptimize={optimize}
+      bestMetrics={metrics}
+    />
+  ) : null;
+
   return (
     <div className="h-screen flex flex-col overflow-hidden">
       <NavBar />
@@ -244,7 +262,7 @@ export default function Home() {
       <main className="flex-1 overflow-hidden max-w-[1600px] w-full mx-auto px-6 py-6">
         <div className="flex gap-6 h-full items-stretch">
           {/* Left Panel */}
-          <div className="w-80 flex-shrink-0 flex flex-col gap-2 overflow-y-auto">
+          <div className="flex min-h-0 w-80 shrink-0 flex-col gap-2 overflow-y-auto">
             <TaskSelector selected={task} onSelect={handleTaskChange} disabled={busy} />
             <ModelDataSelector
               task={task}
@@ -254,7 +272,7 @@ export default function Home() {
               disabled={busy}
             />
 
-            <div className="space-y-2">
+            <div className="shrink-0 space-y-2">
               {loading ? (
                 <button
                   onClick={handleCancel}
@@ -300,22 +318,6 @@ export default function Home() {
                   </div>
                 </div>
               )}
-
-              {(job || loading) && (job?.explainer_names ?? explainers).length > 0 && (
-                <ControlBox
-                  explainers={job?.explainer_names ?? explainers}
-                  displayNames={{}}
-                  job={job}
-                  loading={loading}
-                  hiddenExplainers={hiddenExplainers}
-                  onToggleHidden={toggleHidden}
-                  onSetAllHidden={(hidden) => setHiddenExplainers(hidden ? [...(job?.explainer_names ?? explainers)] : [])}
-                  task={task as TaskType}
-                  metricWeights={metricWeights}
-                  onWeightChange={handleWeightChange}
-                  onResetWeights={handleResetWeights}
-                />
-              )}
             </div>
 
             {error && (
@@ -323,24 +325,29 @@ export default function Home() {
                 {error}
               </div>
             )}
+
+            {(job || loading) && (job?.explainer_names ?? explainers).length > 0 && (
+              <ControlBox
+                explainers={job?.explainer_names ?? explainers}
+                displayNames={{}}
+                job={job}
+                loading={loading}
+                hiddenExplainers={hiddenExplainers}
+                onToggleHidden={toggleHidden}
+                onSetAllHidden={(hidden) => setHiddenExplainers(hidden ? [...(job?.explainer_names ?? explainers)] : [])}
+                task={task as TaskType}
+                metricWeights={metricWeights}
+                onWeightChange={handleWeightChange}
+                onResetWeights={handleResetWeights}
+              />
+            )}
           </div>
 
           {/* Right Panel */}
-          <div className="flex-1 min-w-0 flex flex-col gap-4 overflow-hidden">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden">
             {!job && !loading && <WelcomePanel />}
 
-            {(job?.predictions || job?.forecast) && (
-              <PredictionInfo
-                dataUrl={job.original_data_url}
-                predictions={job.predictions}
-                forecast={job.forecast}
-                task={job.task}
-                modelName={job.model_name}
-                dataName={dataName}
-                onWindowExplain={handleWindowExplain}
-                windowExplainDisabled={busy}
-              />
-            )}
+            {job?.task !== "image" && renderPredictionPanel({ visualization: null, heading: null, optimize: null, metrics: null })}
 
             {(job || loading) && (
               <ResultsPanel
@@ -353,6 +360,7 @@ export default function Home() {
                 metricWeights={metricWeights}
                 onWeightChange={handleWeightChange}
                 onResetWeights={handleResetWeights}
+                imagePredictionPanel={job?.task === "image" && job.predictions ? renderPredictionPanel : undefined}
                 className="flex-1 min-h-0"
               />
             )}
