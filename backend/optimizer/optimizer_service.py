@@ -13,6 +13,7 @@ from typing import Any, Optional
 from PIL import Image
 
 from backend.tasks import get_task_handler
+from backend.core.text_metrics import TextTokenMetrics
 from backend.core.pnpxai_adapter import normalize_attribution, extract_metric_value
 
 HISTORY_DIR = os.path.join("backend", "optimizer", "history")
@@ -107,6 +108,7 @@ def _run_explainer_with_params(task, model_name, explainer_name, input_data, cus
 
     handler = get_task_handler(task)
     model = handler.load_model(model_name)
+    text_metrics = None
 
     if task == "image":
         input_processed = handler.preprocess_input(input_data)
@@ -116,12 +118,13 @@ def _run_explainer_with_params(task, model_name, explainer_name, input_data, cus
     elif task == "text":
         from backend.core.pipeline import _TextInputIdsWrapper
         text = input_data if isinstance(input_data, str) else str(input_data)
-        target_class, predictions, input_tensor, _input_ids, tokens, wrapper = _run_text_inference(handler, model, text, model_name)
+        target_class, predictions, input_tensor, input_ids, tokens, wrapper = _run_text_inference(handler, model, text, model_name)
+        text_metrics = TextTokenMetrics(input_ids, handler.get_tokenizer(model_name))
         if explainer_name in _GRADIENT_FREE_EXPLAINERS:
             explainer_model = _TextInputIdsWrapper(model)
-            input_tensor = _input_ids.clone()
+            input_tensor = input_ids.clone()
         else:
-            explainer_model = _explainer_model_for(explainer_name, wrapper)
+            explainer_model = _explainer_model_for(explainer_name, wrapper).to(input_tensor.device)
     elif task == "timeseries":
         proc = handler.preprocess_input(input_data)
         tokens = None
@@ -145,7 +148,7 @@ def _run_explainer_with_params(task, model_name, explainer_name, input_data, cus
     else:
         return None
 
-    target_tensor = torch.tensor([target_class], dtype=torch.long)
+    target_tensor = torch.tensor([target_class], dtype=torch.long, device=input_tensor.device if task == "text" else None)
 
     ExplainerClass = _get_pnpxai_explainer(explainer_name)
     try:
@@ -194,7 +197,7 @@ def _run_explainer_with_params(task, model_name, explainer_name, input_data, cus
         )
     attribution = normalize_attribution(attr_raw, task=task)
 
-    metrics = _eval_all_metrics(explainer_model, explainer, inp, target_tensor, attr_raw)
+    metrics = _eval_all_metrics(explainer_model, explainer, inp, target_tensor, attr_raw, text_metrics=text_metrics)
 
     viz_id = f"opt_{int(time.time() * 1000)}"
     viz_dir = os.path.join(VISUALIZATION_DIR, viz_id)
@@ -230,14 +233,21 @@ def _explainer_trial_params(trial_params: dict, default_params: dict) -> dict:
     return out
 
 
-def _eval_all_metrics(model, explainer, inputs, targets, attr_raw) -> dict:
+def _eval_all_metrics(model, explainer, inputs, targets, attr_raw, *, text_metrics: TextTokenMetrics | None = None) -> dict:
     from backend.core.pipeline import _get_pnpxai_metric
     metrics = {}
     for key, cls_name in [("mu_fidelity", "MuFidelity"), ("abpc", "AbPC"),
                            ("sensitivity", "Sensitivity"), ("complexity", "Complexity")]:
         try:
-            m = _get_pnpxai_metric(cls_name, model, explainer)
-            result = m.evaluate(inputs, targets, attr_raw)
+            if text_metrics is not None and cls_name == "Sensitivity":
+                result = text_metrics.sensitivity(explainer, model, inputs, targets, attr_raw)
+            elif text_metrics is not None and cls_name == "Complexity":
+                result = text_metrics.complexity(attr_raw)
+            elif text_metrics is not None and cls_name == "MuFidelity":
+                result = None
+            else:
+                metric = _get_pnpxai_metric(cls_name, model, explainer)
+                result = metric.evaluate(inputs, targets, attr_raw)
             metrics[key] = extract_metric_value(result)
         except Exception:
             metrics[key] = None
@@ -400,13 +410,15 @@ def _run_text_optimization(model_name, explainer_name, metric_name, input_data, 
     handler = get_task_handler("text")
     model = handler.load_model(model_name)
     text = input_data if isinstance(input_data, str) else str(input_data)
-    target_class, predictions, input_embeds, _input_ids, tokens, wrapper_model = \
+    target_class, predictions, input_embeds, input_ids, tokens, wrapper_model = \
         _run_text_inference(handler, model, text, model_name)
-    target_tensor = torch.tensor([target_class])
+    target_tensor = torch.tensor([target_class], device=input_embeds.device)
+    text_metrics = TextTokenMetrics(input_ids, handler.get_tokenizer(model_name))
 
     text_modality = TextModality()
     ExplainerClass = _get_pnpxai_explainer(explainer_name)
-    default_explainer = ExplainerClass(_explainer_model_for(explainer_name, wrapper_model))
+    explainer_model = _explainer_model_for(explainer_name, wrapper_model).to(input_embeds.device)
+    default_explainer = ExplainerClass(explainer_model)
 
     postprocessors = text_modality.get_default_postprocessors()
     default_postprocessor = postprocessors[0]
@@ -417,7 +429,7 @@ def _run_text_optimization(model_name, explainer_name, metric_name, input_data, 
     # Default attribution + metrics
     inp_def = input_embeds.clone().detach().requires_grad_(True)
     default_attr = default_explainer.attribute(inp_def, target_tensor)
-    default_metrics = _eval_all_metrics(wrapper_model, default_explainer, inp_def, target_tensor, default_attr)
+    default_metrics = _eval_all_metrics(explainer_model, default_explainer, inp_def, target_tensor, default_attr, text_metrics=text_metrics)
 
     available_params = get_explainer_params(explainer_name)
     default_params = {p["name"]: p["default"] for p in available_params}
@@ -452,8 +464,8 @@ def _run_text_optimization(model_name, explainer_name, metric_name, input_data, 
     torch.manual_seed(42)
     np.random.seed(42)
     opt_attr = opt_explainer.attribute(inp_result, target_tensor)
-    optimized_metrics = _eval_all_metrics(wrapper_model, opt_explainer, inp_result, target_tensor, opt_attr)
-    opt_attribution = normalize_attribution(opt_attr)
+    optimized_metrics = _eval_all_metrics(explainer_model, opt_explainer, inp_result, target_tensor, opt_attr, text_metrics=text_metrics)
+    opt_attribution = normalize_attribution(opt_attr, task="text")
 
     # Render
     viz_id = f"opt_{int(time.time() * 1000)}"

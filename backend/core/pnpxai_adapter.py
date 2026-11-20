@@ -9,8 +9,8 @@ from typing import Optional
 def normalize_attribution(attribution, task: str = "image") -> np.ndarray:
     """Normalize attribution to a numpy array scaled by its largest magnitude.
 
-    Time-series keeps its sign, so the range is [-1, 1]; the other tasks aggregate with
-    an absolute value or norm first and so come out in [0, 1].
+    Text and time-series retain signed scores in [-1, 1]. Image attribution uses
+    magnitude and comes out in [0, 1].
 
     Args:
         task: "image" → (C,H,W)→(H,W), "text" → (seq,hidden)→(seq,), "timeseries" → (ch,seq) kept as-is
@@ -27,18 +27,21 @@ def normalize_attribution(attribution, task: str = "image") -> np.ndarray:
         attr_np = attr_np.squeeze(0)
 
     # Aggregate depending on task
-    if attr_np.ndim == 3:
+    if task == "text":
+        # Average embedding dimensions without removing their direction.
+        if attr_np.ndim == 2:
+            attr_np = attr_np.mean(axis=-1)
+    elif attr_np.ndim == 3:
         # Image (C, H, W) -> (H, W): L2 norm across channels avoids sign cancellation
         attr_np = np.linalg.norm(attr_np, axis=0)
     elif attr_np.ndim == 2:
         if task == "timeseries":
             # Time-series (channels, seq_len): keep per-channel and leave the values as
-            # they are -- there is no axis to aggregate here, unlike image/text below.
+            # they are. The renderer handles their visual aggregation.
             # The renderer takes the magnitude of each cell itself, after resampling to
             # the signal grid, so the sign is dropped there rather than here.
             pass
         else:
-            # Text (seq_len, hidden_dim) -> (seq_len,): mean over hidden dim
             attr_np = np.mean(np.abs(attr_np), axis=-1)
     elif attr_np.ndim == 1:
         attr_np = np.abs(attr_np)
@@ -46,7 +49,7 @@ def normalize_attribution(attribution, task: str = "image") -> np.ndarray:
         attr_np = np.abs(attr_np)
 
     # Normalize to [-1, 1] preserving sign (or [0, 1] for unsigned)
-    abs_max = np.abs(attr_np).max()
+    abs_max = np.abs(attr_np).max(initial=0)
     if abs_max > 0:
         attr_np = attr_np / abs_max
 

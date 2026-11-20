@@ -557,7 +557,7 @@ function ModelHeader({ task, modelName, dataName, explainer, optimize }: { task:
         </div>
       )}
       {optimize && <div className="ml-auto shrink-0">{optimize}</div>}
-      {task !== "image" && dataName && (
+      {task === "timeseries" && dataName && (
         <span
           className="flex-shrink-0 max-w-[16rem] inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs text-gray-600"
           title={dataName}
@@ -573,6 +573,92 @@ function ModelHeader({ task, modelName, dataName, explainer, optimize }: { task:
   );
 }
 
+function PredictionDistribution({ predictions, fill = false }: { predictions: PredictionItem[]; fill?: boolean }) {
+  const showAll = predictions.length <= FULL_LIST_MAX;
+  const shown = showAll ? predictions : predictions.slice(0, 3);
+  const numbered = showAll ? ordinalLevels(shown) : null;
+  const levels = numbered ?? (showAll ? namedScaleLevels(shown) : null);
+  const ordered = levels
+    ? shown
+        .map((p, i) => ({ p, level: levels[i] }))
+        .sort((a, b) => a.level - b.level)
+    : shown.map((p) => ({ p, level: 0 }));
+  const rows = ordered.map((x) => x.p);
+  // Once the rows are in scale order the first one is no longer the prediction,
+  // so the highlight has to follow the actual argmax.
+  const topIdx = rows.reduce(
+    (best, p, i) => (p.probability > rows[best].probability ? i : best), 0);
+  return (
+    <>
+      {levels ? (
+        // A scale is a scale: laying the levels out left-to-right as one strip
+        // reads as "where on 1-5 does this sit", which stacked bars never did.
+        <div
+          className={`grid gap-1.5 ${fill ? "h-full grid-rows-1" : ""}`}
+          style={{ gridTemplateColumns: `repeat(${ordered.length}, minmax(0, 1fr))` }}
+        >
+          {ordered.map(({ p: pred, level }, i) => {
+            const band = bandName(pred.class_name);
+            const f = ordered.length > 1 ? i / (ordered.length - 1) : 0;
+            return (
+              <div
+                key={i}
+                title={pred.class_name}
+                className={`rounded-lg border px-1 text-center transition-colors ${fill ? "flex min-h-0 min-w-0 flex-col justify-center overflow-hidden [container-type:size]" : "py-1.5"}`}
+                style={levelBoxStyle(f, pred.probability, i === topIdx)}
+              >
+                {numbered ? (
+                  <>
+                    <div className={`font-bold leading-none ${fill ? "text-[clamp(0.875rem,30cqh,1.5rem)]" : "text-base"}`}>{level}</div>
+                    {band && (
+                      <div className={`mt-1 break-words font-semibold uppercase leading-tight opacity-90 ${fill ? "text-[clamp(0.5625rem,min(18cqh,10cqw),0.8125rem)]" : "text-[8px]"}`}>
+                        {band}
+                      </div>
+                    )}
+                    <div className={`mt-1 font-semibold leading-none tabular-nums ${fill ? "text-[clamp(0.75rem,min(23cqh,16cqw),1.125rem)]" : "text-[11px]"}`}>
+                      {pred.probability.toFixed(1)}%
+                    </div>
+                  </>
+                ) : (
+                  // A named band has no number to lead with, so the name takes the
+                  // top line and the probability gets the big type instead.
+                  <>
+                    <div className={`break-words font-semibold uppercase leading-tight ${fill ? "text-[clamp(0.6875rem,min(23cqh,11cqw),1rem)]" : "text-[10px]"}`}>
+                      {pred.class_name}
+                    </div>
+                    <div className={`mt-1 font-bold leading-none tabular-nums ${fill ? "text-[clamp(1rem,min(36cqh,18cqw),1.625rem)]" : "text-base"}`}>
+                      {pred.probability.toFixed(1)}%
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        rows.map((pred, i) => (
+          <div key={i} className="flex items-center gap-2">
+            <div className="flex-1">
+              <div className="flex justify-between text-sm">
+                <span className={i === topIdx ? "font-semibold text-blue-700" : "text-gray-700"}>
+                  {pred.class_name}
+                </span>
+                <span className="text-gray-500 shrink-0 pl-2">{pred.probability.toFixed(1)}%</span>
+              </div>
+              <div className="mt-0.5 h-1.5 rounded-full bg-gray-100 overflow-hidden">
+                <div
+                  className={`h-full rounded-full ${i === topIdx ? "bg-blue-500" : "bg-gray-300"}`}
+                  style={{ width: `${Math.min(pred.probability, 100)}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        ))
+      )}
+    </>
+  );
+}
+
 export default function PredictionInfo({ dataUrl, predictions, forecast, task, modelName, dataName, onWindowExplain, windowExplainDisabled, bestVisualization, bestHeading, bestOptimize, bestMetrics }: Props) {
   const [textContent, setTextContent] = useState<string | null>(null);
 
@@ -582,7 +668,7 @@ export default function PredictionInfo({ dataUrl, predictions, forecast, task, m
     }
   }, [task, dataUrl]);
 
-  if (task === "image") {
+  if (task === "image" || task === "text") {
     const ranked = [...(predictions ?? [])]
       .sort((a, b) => b.probability - a.probability)
       .slice(0, 3);
@@ -590,38 +676,50 @@ export default function PredictionInfo({ dataUrl, predictions, forecast, task, m
     return (
       <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
         <ModelHeader task={task} modelName={modelName} dataName={dataName} explainer={bestHeading} optimize={bestOptimize} />
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-3">
-          <section className="flex min-h-0 min-w-0 flex-col gap-1.5">
+        <div className={`grid min-h-0 flex-1 gap-3 ${task === "text" ? "grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] grid-rows-3" : "grid-cols-3"}`}>
+          <section className={`flex min-h-0 min-w-0 flex-col gap-1.5 ${task === "text" ? "col-start-1 row-start-1" : ""}`}>
             <h3 className={SECTION_LABEL}>Input</h3>
-            {dataUrl && <RetryImage src={dataUrl} alt="Original" className="min-h-0 w-full flex-1 rounded-lg object-cover" />}
+            {task === "text" ? (
+              <div className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border bg-gray-50 p-2.5 font-hand font-light text-[22px] leading-snug text-gray-800">
+                {textContent ?? "Loading..."}
+              </div>
+            ) : dataUrl && (
+              <RetryImage src={dataUrl} alt="Original" className="min-h-0 w-full flex-1 rounded-lg object-cover" />
+            )}
           </section>
-          <section className="flex min-h-0 min-w-0 flex-col gap-1.5 border-l border-gray-200 pl-3">
+          <section className={`flex min-h-0 min-w-0 flex-col gap-1.5 border-l border-gray-200 pl-3 ${task === "text" ? "col-start-2 row-span-3 row-start-1" : ""}`}>
             <h3 className={SECTION_LABEL}>Best Explainer</h3>
             {bestVisualization}
           </section>
-          <div className="grid min-h-0 min-w-0 grid-rows-2 gap-2 border-l border-gray-200 pl-3">
-            <section className="flex min-h-0 flex-col gap-1">
+          <div className={task === "text" ? "contents" : "grid min-h-0 min-w-0 grid-rows-2 gap-2 border-l border-gray-200 pl-3"}>
+            <section className={`flex min-h-0 min-w-0 flex-col gap-1 ${task === "text" ? "col-start-1 row-start-2 border-t border-gray-100 pt-1" : ""}`}>
               <h3 className={SECTION_LABEL}>Output</h3>
-              <ol className="grid min-h-0 flex-1 grid-rows-3 gap-1" aria-label="Top image predictions">
-                {ranked.map((prediction, index) => (
-                  <li
-                    key={prediction.class_name}
-                    className={`flex min-h-0 min-w-0 items-center gap-1.5 overflow-hidden rounded-lg px-2 ring-1 ring-inset [container-type:size] ${index === 0 ? "bg-blue-50 ring-blue-200" : "bg-gray-50 ring-gray-100"}`}
-                  >
-                    <span className={`grid h-[min(75cqh,1.4rem)] w-[min(75cqh,1.4rem)] shrink-0 place-items-center rounded-md text-[clamp(0.5rem,46cqh,0.875rem)] font-semibold leading-none tabular-nums ${index === 0 ? "bg-blue-600 text-white" : "bg-white text-gray-600"}`}>
-                      {index + 1}
-                    </span>
-                    <span title={prediction.class_name} className={`min-w-0 flex-1 truncate text-[clamp(0.625rem,min(53cqh,8cqw),1.125rem)] leading-tight ${index === 0 ? "font-semibold text-blue-950" : "text-gray-700"}`}>
-                      {prediction.class_name}
-                    </span>
-                    <span className={`shrink-0 text-[clamp(0.625rem,min(48cqh,7cqw),1rem)] font-semibold leading-none tabular-nums ${index === 0 ? "text-blue-700" : "text-gray-600"}`}>
-                      {prediction.probability.toFixed(1)}%
-                    </span>
-                  </li>
-                ))}
-              </ol>
+              {task === "text" ? (
+                <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto">
+                  {!!predictions?.length && <PredictionDistribution predictions={predictions} fill />}
+                </div>
+              ) : (
+                <ol className="grid min-h-0 flex-1 grid-rows-3 gap-1" aria-label="Top image predictions">
+                  {ranked.map((prediction, index) => (
+                    <li
+                      key={prediction.class_name}
+                      className={`flex min-h-0 min-w-0 items-center gap-1.5 overflow-hidden rounded-lg px-2 ring-1 ring-inset [container-type:size] ${index === 0 ? "bg-blue-50 ring-blue-200" : "bg-gray-50 ring-gray-100"}`}
+                    >
+                      <span className={`grid h-[min(75cqh,1.4rem)] w-[min(75cqh,1.4rem)] shrink-0 place-items-center rounded-md text-[clamp(0.5rem,46cqh,0.875rem)] font-semibold leading-none tabular-nums ${index === 0 ? "bg-blue-600 text-white" : "bg-white text-gray-600"}`}>
+                        {index + 1}
+                      </span>
+                      <span title={prediction.class_name} className={`min-w-0 flex-1 truncate text-[clamp(0.625rem,min(53cqh,8cqw),1.125rem)] leading-tight ${index === 0 ? "font-semibold text-blue-950" : "text-gray-700"}`}>
+                        {prediction.class_name}
+                      </span>
+                      <span className={`shrink-0 text-[clamp(0.625rem,min(48cqh,7cqw),1rem)] font-semibold leading-none tabular-nums ${index === 0 ? "text-blue-700" : "text-gray-600"}`}>
+                        {prediction.probability.toFixed(1)}%
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              )}
             </section>
-            <section className="flex min-h-0 flex-col gap-1 border-t border-gray-100 pt-1">
+            <section className={`flex min-h-0 min-w-0 flex-col gap-1 border-t border-gray-100 pt-1 ${task === "text" ? "col-start-1 row-start-3" : ""}`}>
               <h3 className={SECTION_LABEL}>Evaluation Metrics</h3>
               {bestMetrics}
             </section>
@@ -631,131 +729,26 @@ export default function PredictionInfo({ dataUrl, predictions, forecast, task, m
     );
   }
 
-  // Text gets labelled Input / Output columns with a divider between them.
-  // Time-series keeps its own layout: there the forecast chart is input and output at once.
-  const split = task !== "timeseries";
-
   return (
-    <div className="bg-white rounded-xl shadow-sm border border-gray-200 px-4 py-3">
+    <div className="rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
       <ModelHeader task={task} modelName={modelName} dataName={dataName} />
-      <div className={`flex gap-4 ${task === "timeseries" && forecast ? "flex-col" : ""}`}>
-        {/* Original data display */}
-        {task === "text" && (
-          <div className="w-[58%] min-w-0 space-y-1.5">
-            <p className={SECTION_LABEL}>Input</p>
-            <div className="max-h-40 w-full overflow-y-auto rounded-lg border bg-gray-50 p-2.5 font-hand font-light text-xl leading-snug text-gray-800">
-              {textContent || "Loading..."}
-            </div>
+      <div className={`flex gap-4 ${forecast ? "flex-col" : ""}`}>
+        {forecast ? (
+          <div className="w-full rounded-lg border bg-gray-50 p-2">
+            <ForecastChart forecast={forecast} onWindowExplain={onWindowExplain} disabled={windowExplainDisabled} />
+          </div>
+        ) : (
+          <div className="flex h-24 w-56 shrink-0 items-center justify-center rounded-lg border bg-gray-50 text-xs text-gray-400">
+            Time-series data loaded
           </div>
         )}
-        {task === "timeseries" &&
-          (forecast ? (
-            <div className="w-full rounded-lg border bg-gray-50 p-2">
-              <ForecastChart forecast={forecast} onWindowExplain={onWindowExplain} disabled={windowExplainDisabled} />
-            </div>
-          ) : (
-            <div className="w-56 h-24 rounded-lg border bg-gray-50 flex items-center justify-center text-xs text-gray-400 flex-shrink-0">
-              Time-series data loaded
-            </div>
-          ))}
 
-        {/* Predictions */}
-        {predictions && predictions.length > 0 && (() => {
-
-          const showAll = predictions.length <= FULL_LIST_MAX;
-          const shown = showAll ? predictions : predictions.slice(0, 3);
-          const numbered = showAll ? ordinalLevels(shown) : null;
-          const levels = numbered ?? (showAll ? namedScaleLevels(shown) : null);
-          const ordered = levels
-            ? shown
-                .map((p, i) => ({ p, level: levels[i] }))
-                .sort((a, b) => a.level - b.level)
-            : shown.map((p) => ({ p, level: 0 }));
-          const rows = ordered.map((x) => x.p);
-          // Once the rows are in scale order the first one is no longer the prediction,
-          // so the highlight has to follow the actual argmax.
-          const topIdx = rows.reduce(
-            (best, p, i) => (p.probability > rows[best].probability ? i : best), 0);
-          return (
-            <div className={`flex-1 min-w-0 flex flex-col gap-1.5 ${split ? "border-l border-gray-200 pl-4" : ""}`}>
-              {split ? (
-                <p className={SECTION_LABEL}>
-                  Output
-                  {!showAll && <span className="ml-1.5 font-normal normal-case text-gray-400">top-3 predictions</span>}
-                </p>
-              ) : (
-                <p className="text-xs font-medium text-gray-500 uppercase">
-                  {showAll ? "Predictions" : "Top-3 Predictions"}
-                </p>
-              )}
-              {levels ? (
-                // A scale is a scale: laying the levels out left-to-right as one strip
-                // reads as "where on 1-5 does this sit", which stacked bars never did.
-                <div
-                  className="grid gap-1.5"
-                  style={{ gridTemplateColumns: `repeat(${ordered.length}, minmax(0, 1fr))` }}
-                >
-                  {ordered.map(({ p: pred, level }, i) => {
-                    const band = bandName(pred.class_name);
-                    const f = ordered.length > 1 ? i / (ordered.length - 1) : 0;
-                    return (
-                      <div
-                        key={i}
-                        title={pred.class_name}
-                        className="rounded-lg border px-1 py-1.5 text-center transition-colors"
-                        style={levelBoxStyle(f, pred.probability, i === topIdx)}
-                      >
-                        {numbered ? (
-                          <>
-                            <div className="text-base font-bold leading-none">{level}</div>
-                            {band && (
-                              <div className="mt-1 text-[8px] font-semibold uppercase leading-tight break-words opacity-90">
-                                {band}
-                              </div>
-                            )}
-                            <div className="mt-1 text-[11px] font-semibold tabular-nums leading-none">
-                              {pred.probability.toFixed(1)}%
-                            </div>
-                          </>
-                        ) : (
-                          // A named band has no number to lead with, so the name takes the
-                          // top line and the probability gets the big type instead.
-                          <>
-                            <div className="text-[10px] font-semibold uppercase leading-tight break-words">
-                              {pred.class_name}
-                            </div>
-                            <div className="mt-1 text-base font-bold tabular-nums leading-none">
-                              {pred.probability.toFixed(1)}%
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                rows.map((pred, i) => (
-                  <div key={i} className="flex items-center gap-2">
-                    <div className="flex-1">
-                      <div className="flex justify-between text-sm">
-                        <span className={i === topIdx ? "font-semibold text-blue-700" : "text-gray-700"}>
-                          {pred.class_name}
-                        </span>
-                        <span className="text-gray-500 shrink-0 pl-2">{pred.probability.toFixed(1)}%</span>
-                      </div>
-                      <div className="mt-0.5 h-1.5 rounded-full bg-gray-100 overflow-hidden">
-                        <div
-                          className={`h-full rounded-full ${i === topIdx ? "bg-blue-500" : "bg-gray-300"}`}
-                          style={{ width: `${Math.min(pred.probability, 100)}%` }}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          );
-        })()}
+        {!!predictions?.length && (
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <p className={SECTION_LABEL}>{predictions.length <= FULL_LIST_MAX ? "Predictions" : "Top-3 Predictions"}</p>
+            <PredictionDistribution predictions={predictions} />
+          </div>
+        )}
       </div>
     </div>
   );

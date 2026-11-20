@@ -18,7 +18,7 @@ interface Props {
   onWeightChange?: (metric: string, value: number) => void;
   onResetWeights?: () => void;
   className?: string;
-  imagePredictionPanel?: ResultCardLayout;
+  featuredPredictionPanel?: ResultCardLayout;
 }
 
 // context_labels are "YYYY-MM-DD HH:MM" (backend/tasks/timeseries.py); the explained
@@ -112,9 +112,7 @@ function getRankScore(
   return total > 0 ? sum / total : 0;
 }
 
-// A text card is a 380px token heatmap stacked on the title plus one row per metric
-// (~184px for three), and the strip's own pb-2 takes another 8px. Tailwind's JIT only sees
-// literal class names, so this is applied as an inline height, not an h-[...] class.
+// The expanded text grid scrolls independently and keeps a full-height heatmap per card.
 const TEXT_CARD_HEIGHT = 580;
 
 function rerank(results: ExplainerResult[], weights: Record<string, number>, task: TaskType): ExplainerResult[] {
@@ -265,7 +263,7 @@ function WeightControls({ metricWeights, onWeightChange, onResetWeights, metricD
   );
 }
 
-export default function ResultsPanel({ results, task, job, loading, hiddenExplainers = [], metricWeights = DEFAULT_METRIC_WEIGHTS, onWeightChange, onResetWeights, className, imagePredictionPanel }: Props) {
+export default function ResultsPanel({ results, task, job, loading, hiddenExplainers = [], metricWeights = DEFAULT_METRIC_WEIGHTS, onWeightChange, onResetWeights, className, featuredPredictionPanel }: Props) {
   const [expanded, setExpanded] = useState(false);
 
   const handleWeightChange = onWeightChange ?? (() => {});
@@ -310,7 +308,7 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
     ...currentPlaceholder,
   ];
 
-  const topExplainer = imagePredictionPanel && rankedResults[0]?.status === "completed"
+  const topExplainer = featuredPredictionPanel && rankedResults[0]?.status === "completed"
     ? rankedResults[0]
     : null;
   const candidates = topExplainer ? rankedResults.slice(1) : rankedResults;
@@ -368,8 +366,7 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
     );
   }
 
-  const cardContainerClass = task === "text" ? "" : task === "timeseries" ? "flex-1 min-h-0" : "h-[485px] shrink-0";
-  const cardContainerStyle = task === "text" ? { height: TEXT_CARD_HEIGHT } : undefined;
+  const cardContainerClass = task === "image" ? "h-[485px] shrink-0" : "min-h-0 flex-1 overflow-y-hidden";
   // How many cards fit before the strip scrolls horizontally. Text gets 3: a token
   // heatmap needs the width to stay readable, and there is now one metric row per
   // metric under it. Time-series strips are wider still, so they get 2.
@@ -378,8 +375,8 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
 
   return (
     <div className={`flex flex-col${className ? ` ${className}` : ""}`}>
-      {imagePredictionPanel && (
-        <div className="mb-3 min-h-0 flex-[1.1]">
+      {featuredPredictionPanel && (
+        <div className={`mb-3 min-h-0 ${task === "text" ? "flex-[1.2]" : "flex-[1.1]"}`}>
           {topExplainer ? (
             <ResultCard
               key={topExplainer.explainer_name}
@@ -389,9 +386,9 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
               metricWeights={metricWeights}
               modelName={job?.model_name}
               dataUrl={job?.original_data_url}
-              renderLayout={imagePredictionPanel}
+              renderLayout={featuredPredictionPanel}
             />
-          ) : imagePredictionPanel({
+          ) : featuredPredictionPanel({
             visualization: <p className="text-sm text-gray-500">{loading ? "Waiting for results…" : "No completed explainer"}</p>,
             heading: null,
             optimize: null,
@@ -400,11 +397,11 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
         </div>
       )}
       <ProgressIndicator job={job} loading={loading} />
-      <section className={imagePredictionPanel ? "flex min-h-0 min-w-0 flex-1 flex-col rounded-xl border border-gray-200 bg-white p-3 shadow-sm" : "flex min-h-0 flex-1 flex-col"}>
+      <section className={featuredPredictionPanel ? "flex min-h-0 min-w-0 flex-1 flex-col rounded-xl border border-gray-200 bg-white p-3 shadow-sm" : "flex min-h-0 flex-1 flex-col"}>
         <div className="flex shrink-0 items-center justify-between mb-2">
           <div className="flex items-center gap-2 min-w-0">
             <h3 className="text-base font-semibold text-gray-700 flex-shrink-0">
-              {imagePredictionPanel ? "Other Explainers" : "Explanation Results"}
+              {featuredPredictionPanel ? "Other Explainers" : "Explanation Results"}
             </h3>
             {inputRange && <InputRangeBadge range={inputRange} span={inputSpan} className="text-base" />}
           </div>
@@ -418,7 +415,7 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
             Expand ({rankedResults.length})
           </button>
         </div>
-        <div className={imagePredictionPanel ? "flex min-h-0 flex-1 gap-3 overflow-x-auto overflow-y-hidden pb-2" : `flex gap-3 overflow-x-auto pb-2 ${cardContainerClass}`} style={cardContainerStyle}>
+        <div className={featuredPredictionPanel ? "flex min-h-0 flex-1 gap-3 overflow-x-auto overflow-y-hidden pb-2" : `flex gap-3 overflow-x-auto pb-2 ${cardContainerClass}`}>
           {candidates.map((r, i) => (
             <div key={r.explainer_name} className="animate-card-in h-full min-w-0 shrink-0" style={{ width: cardWidth, animationDelay: `${i * 60}ms` }}>
               <ResultCard result={r} task={task} activeMetrics={activeMetrics} metricWeights={metricWeights} modelName={job?.model_name} dataUrl={job?.original_data_url} />

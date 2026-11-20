@@ -64,7 +64,7 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
 
   // Every metric the backend computes for this task gets its own row. A metric the
   // backend could not produce for this explainer counts as 0 and is flagged as such.
-  const compactMetrics = task === "image";
+  const compactMetrics = task === "image" || (task === "text" && Boolean(renderLayout));
   const totalWeight = Object.values(metricWeights).reduce((sum, weight) => sum + weight, 0);
   const metrics = metricsForTask(task).map((def) => ({
     key: def.key,
@@ -111,7 +111,7 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
   );
 
   const visualization = (
-    <div className={`relative ${task === "image" ? "min-h-0 flex-1 bg-white" : task === "text" ? "h-[380px] min-h-0 bg-gray-50" : "flex-shrink-0 flex-1 min-h-0 bg-gray-50"}`}>
+    <div className={`relative ${task === "image" ? "min-h-0 flex-1 bg-white" : task === "text" ? "min-h-0 flex-1 bg-gray-50" : "flex-shrink-0 flex-1 min-h-0 bg-gray-50"}`}>
       {result.rank != null && (
         <div className="absolute top-2 left-2 z-10 w-7 h-7 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center shadow">
           #{result.rank}
@@ -151,7 +151,7 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
           </div>
         </>
       )}
-      {isCompleted && task === "text" && result.token_attributions && (
+      {isCompleted && task === "text" && !result.visualization_url && result.token_attributions && (
         <div className="absolute bottom-0 left-0 right-0 bg-white/90 p-2 max-h-[50%] overflow-y-auto">
           <div className="flex flex-wrap gap-0.5">
             {result.token_attributions.map((ta, i) => (
@@ -159,8 +159,8 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
                 key={i}
                 className="px-0.5 py-px rounded text-[10px]"
                 style={{
-                  backgroundColor: `rgba(239, 68, 68, ${Math.min(ta.score, 1) * 0.7})`,
-                  color: ta.score > 0.5 ? "white" : "inherit",
+                  backgroundColor: `rgba(${ta.score < 0 ? "37, 99, 235" : "239, 68, 68"}, ${Math.min(Math.abs(ta.score), 1) * 0.7})`,
+                  color: Math.abs(ta.score) > 0.5 ? "white" : "inherit",
                 }}
                 title={`${ta.token}: ${ta.score.toFixed(3)}`}
               >
@@ -262,7 +262,7 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
   ) : null;
 
   const metricGrid = isCompleted && (
-    <div className={compactMetrics ? `grid grid-cols-2 ${renderLayout ? "min-h-0 flex-1 grid-rows-2 gap-1" : "mt-2 gap-1.5"}` : `flex flex-col ${isExpanded ? "mt-1 gap-0.5" : "mt-2 gap-1"}`}>
+    <div className={compactMetrics ? `grid ${task === "text" ? "grid-cols-3 grid-rows-1" : "grid-cols-2"} ${renderLayout ? "min-h-0 flex-1 gap-1" : "mt-2 gap-1.5"} ${renderLayout && task === "image" ? "grid-rows-2" : ""}` : `flex flex-col ${isExpanded || task === "text" ? "mt-1 gap-0.5" : "mt-2 gap-1"}`}>
       {metrics.map((m) => {
         const isRanked = activeMetrics.includes(m.key);
         const pct = isRanked && metricWeights[m.key] != null && totalWeight > 0
@@ -290,8 +290,8 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
         }
 
         return (
-          <div key={m.key} className={`flex items-center justify-between rounded-lg ${isExpanded ? "px-2 py-1" : "px-2.5 py-1.5"} ${isRanked ? "bg-gray-50 border border-gray-200" : "bg-white border border-gray-100"}`}>
-            <p className={`flex items-center gap-1 font-medium ${isRanked ? "text-gray-700" : "text-gray-400"} ${isExpanded ? "text-sm" : "text-base"}`}>
+          <div key={m.key} className={`flex items-center justify-between rounded-lg ${isExpanded || task === "text" ? "px-2 py-1" : "px-2.5 py-1.5"} ${isRanked ? "bg-gray-50 border border-gray-200" : "bg-white border border-gray-100"}`}>
+            <p className={`flex items-center gap-1 font-medium ${isRanked ? "text-gray-700" : "text-gray-400"} ${isExpanded || task === "text" ? "text-sm" : "text-base"}`}>
               {m.label}
               <svg className={`w-4 h-4 flex-shrink-0 ${isRanked ? "text-gray-500" : "text-gray-300"}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19V5M5 12l7-7 7 7" />
@@ -301,7 +301,7 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
               )}
             </p>
             <span
-              className={`font-mono text-center py-0.5 rounded ${isExpanded ? "text-xs w-14" : "text-base w-20"} ${
+              className={`font-mono text-center py-0.5 rounded ${isExpanded || task === "text" ? "text-xs w-14" : "text-base w-20"} ${
                 m.missing ? "text-gray-400 italic" : isRanked ? "text-gray-800 font-semibold" : "text-gray-300"
               }`}
               title={m.missing

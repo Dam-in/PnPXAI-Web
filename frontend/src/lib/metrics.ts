@@ -32,10 +32,8 @@ export function metricsForTask(task: TaskType | ""): MetricDef[] {
 
 /** True when the backend could not produce this metric for this explainer.
  *
- * It happens per (explainer, metric) pair rather than per task — e.g. LIME/KernelSHAP
- * raise on Sensitivity/Complexity, and LRP's Sensitivity comes back NaN. Such a metric is
- * counted as 0 (see getMetricValues) but still marked in the UI, so a 0 that means
- * "unavailable" stays distinguishable from a 0 that was measured.
+ * It happens per (explainer, metric) pair. A missing value is counted as 0 for
+ * ranking but stays distinguishable in the UI from a measured zero.
  */
 export function isMetricMissing(r: ExplainerResult, def: MetricDef): boolean {
   return r[def.field] == null;

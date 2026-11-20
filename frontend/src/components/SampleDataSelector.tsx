@@ -212,7 +212,7 @@ export default function SampleDataSelector({ task, model, onSampleSelect, disabl
   if (useList) {
     return (
       <div className="flex flex-col gap-1">
-        {samples.map((s) => {
+        {samples.map((s, index) => {
           const isIncompat = s.compatible === false;
           const info = SAMPLE_INFO[s.name];
           const isSelected = selected === s.name;
@@ -234,7 +234,7 @@ export default function SampleDataSelector({ task, model, onSampleSelect, disabl
                 <p className={`flex-1 min-w-0 truncate text-[11px] leading-tight ${
                   isIncompat ? "text-gray-400" : isSelected ? "text-blue-700 font-semibold" : "text-gray-700 font-medium"
                 }`}>
-                  {displayName(s.name)}
+                  Sample {index + 1}
                 </p>
                 {info && (
                   <InfoBadge

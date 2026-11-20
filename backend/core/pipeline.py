@@ -10,6 +10,7 @@ import torch
 
 from backend.tasks import get_task_handler
 from backend.core.pnpxai_adapter import normalize_attribution, extract_metric_value
+from backend.core.text_metrics import TextTokenMetrics
 from backend.core.job_manager import (
     get_uploaded_data, update_job_status, update_job_predictions, update_job_forecast,
     update_job_result, update_result_step, rank_completed_results, VISUALIZATION_DIR,
@@ -585,8 +586,10 @@ def run_explanation_pipeline(
         use_hpo = bool(params.get("use_hpo")) and task in ("image", "text")
         # Text HPO baselines (LIME/KernelSHAP) swap tokens for the tokenizer's mask token.
         hpo_mask_token_id = None
-        if use_hpo and task == "text":
+        text_metrics = None
+        if task == "text":
             tok = handler.get_tokenizer(model_name)
+            text_metrics = TextTokenMetrics(text_input_ids, tok)
             hpo_mask_token_id = tok.mask_token_id if tok.mask_token_id is not None else tok.pad_token_id
 
         # For each explainer: attribution + metrics + visualization
@@ -699,6 +702,7 @@ def run_explanation_pipeline(
                 # Compute attribution
                 _raise_if_cancelled(job_id)
                 update_result_step(job_id, exp_name, attribution_step)
+                signed_text_attribution = None
                 if active_inp is not None:
                     # Use sliding window for large timeseries
                     ts_window_size = params.get("window_size", 512)
@@ -713,6 +717,8 @@ def run_explanation_pipeline(
                             attribution_raw = explainer_instance.attribute(active_inp, target_tensor)
                         except TypeError:
                             attribution_raw = explainer_instance.attribute(inputs=active_inp, targets=target_tensor)
+                    if task == "text":
+                        signed_text_attribution = attribution_raw
                     if hpo_postprocessor is not None and task == "text":
                         # Text: the postprocessor pools to one score per token, (B, L).
                         # Metrics perturb the inputs, which for gradient explainers are
@@ -720,7 +726,9 @@ def run_explanation_pipeline(
                         # HPO did when it scored the trials.
                         from backend.core.hpo import broadcast_to_tokens
                         pooled = hpo_postprocessor(attribution_raw).detach()
-                        attribution = normalize_attribution(pooled, task=task)
+                        # Display signed token contributions independently of the
+                        # postprocessing used to score HPO trials and metrics.
+                        attribution = normalize_attribution(attribution_raw, task=task)
                         attribution_raw = broadcast_to_tokens(pooled, active_inp)
                     elif hpo_postprocessor is not None:
                         # Metrics score the postprocessed (B, H, W) map, as HPO did.
@@ -755,14 +763,17 @@ def run_explanation_pipeline(
                     _raise_if_cancelled(job_id)
                     update_result_step(job_id, exp_name, _METRIC_LABELS[metric_name])
                     try:
-                        metric_instance = _get_pnpxai_metric(metric_name, active_model, explainer_instance)
-                        if active_inp is not None:
-                            result = metric_instance.evaluate(
-                                active_inp, target_tensor, attribution_raw
+                        result = None
+                        if text_metrics is not None and metric_name == "Sensitivity":
+                            result = text_metrics.sensitivity(
+                                explainer_instance, active_model, active_inp, target_tensor, signed_text_attribution,
                             )
-                            metric_values[metric_name.lower()] = extract_metric_value(result)
-                        else:
-                            metric_values[metric_name.lower()] = None
+                        elif text_metrics is not None and metric_name == "Complexity":
+                            result = text_metrics.complexity(signed_text_attribution)
+                        elif active_inp is not None:
+                            metric = _get_pnpxai_metric(metric_name, active_model, explainer_instance)
+                            result = metric.evaluate(active_inp, target_tensor, attribution_raw)
+                        metric_values[metric_name.lower()] = extract_metric_value(result)
                     except Exception:
                         metric_values[metric_name.lower()] = None
 

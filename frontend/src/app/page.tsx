@@ -347,7 +347,7 @@ export default function Home() {
           <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden">
             {!job && !loading && <WelcomePanel />}
 
-            {job?.task !== "image" && renderPredictionPanel({ visualization: null, heading: null, optimize: null, metrics: null })}
+            {job?.task === "timeseries" && renderPredictionPanel({ visualization: null, heading: null, optimize: null, metrics: null })}
 
             {(job || loading) && (
               <ResultsPanel
@@ -360,7 +360,7 @@ export default function Home() {
                 metricWeights={metricWeights}
                 onWeightChange={handleWeightChange}
                 onResetWeights={handleResetWeights}
-                imagePredictionPanel={job?.task === "image" && job.predictions ? renderPredictionPanel : undefined}
+                featuredPredictionPanel={job && job.task !== "timeseries" && job.predictions ? renderPredictionPanel : undefined}
                 className="flex-1 min-h-0"
               />
             )}

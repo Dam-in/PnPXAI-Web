@@ -226,7 +226,7 @@ export default function ControlBox({
         {(() => {
           const activeCount = metricLabels.filter(({ key }) => (metricWeights[key] ?? 0) > 0).length;
           return (
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className={`grid gap-1.5 ${task === "image" ? "grid-cols-2" : "grid-cols-3"}`}>
               {metricLabels.map(({ key, label }) => {
                 const active = (metricWeights[key] ?? 0) > 0;
                 const isLast = active && activeCount === 1;
@@ -236,7 +236,7 @@ export default function ControlBox({
                     onClick={() => { if (!isLast) onWeightChange(key, active ? 0 : 1); }}
                     disabled={isLast}
                     title={isLast ? "At least one metric required" : undefined}
-                    className={`flex-1 flex items-center justify-center gap-0.5 text-xs font-semibold py-1.5 rounded-lg border transition-all ${
+                    className={`flex min-w-0 items-center justify-center gap-0.5 py-1.5 rounded-lg border font-semibold transition-all ${task === "image" ? "text-xs" : "text-[11px]"} ${
                       active
                         ? isLast
                           ? "bg-blue-50 border-blue-200 text-blue-400 cursor-not-allowed"
@@ -245,7 +245,7 @@ export default function ControlBox({
                     }`}
                   >
                     {label}
-                    <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <svg className={task === "image" ? "h-4 w-4 shrink-0" : "h-3 w-3 shrink-0"} fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19V5M5 12l7-7 7 7" />
                     </svg>
                   </button>

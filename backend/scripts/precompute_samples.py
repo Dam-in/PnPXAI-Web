@@ -11,8 +11,8 @@ explicitly to override:
     python -m backend.scripts.precompute_samples timeseries
 
 Safe to re-run: a combination is skipped only if it is already cached AND still valid —
-each entry records the CACHE_VERSION and a fingerprint of the model's weights, so
-changing a model (retrain / re-architect / re-init) or bumping CACHE_VERSION makes stale
+each entry records the task-specific cache version and a fingerprint of the model's weights, so
+changing a model (retrain / re-architect / re-init) or bumping that version makes stale
 entries recompute automatically. `--force` recomputes regardless.
 
 Image and text samples are precomputed with HPO (each explainer's hyperparameters tuned
@@ -42,7 +42,7 @@ from backend.core.pipeline import run_explanation_pipeline
 from backend.core.image_utils import load_and_validate_image
 from backend.core.precompute_cache import (
     PRECOMPUTED_DIR, MANIFEST_PATH, file_sha256, sample_cache_dir,
-    model_fingerprint, CACHE_VERSION,
+    model_fingerprint, cache_version,
 )
 
 SAMPLE_ROOT = "sample_data"
@@ -158,7 +158,7 @@ def precompute(tasks: list[str], force: bool = False, shard: tuple[int, int] = (
                 existing = manifest.get(task, {}).get(file_hash, {}).get(model_name)
                 if existing and not force:
                     have = {r["explainer_name"] for r in existing.get("results", [])}
-                    still_valid = (existing.get("cache_version") == CACHE_VERSION
+                    still_valid = (existing.get("cache_version") == cache_version(task)
                                    and existing.get("model_fp") == model_fp
                                    and bool(existing.get("hpo")) == use_hpo)
                     if still_valid and have >= set(explainer_names):
@@ -191,7 +191,7 @@ def precompute(tasks: list[str], force: bool = False, shard: tuple[int, int] = (
 
                     _store_entry(task, file_hash, model_name, {
                         "sample_name": sample_name,
-                        "cache_version": CACHE_VERSION,
+                        "cache_version": cache_version(task),
                         "model_fp": model_fp,
                         "hpo": use_hpo,
                         "predictions": [p.model_dump() for p in job.predictions] if job.predictions else None,

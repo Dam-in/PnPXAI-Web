@@ -30,6 +30,11 @@ MANIFEST_PATH = os.path.join(PRECOMPUTED_DIR, "manifest.json")
 # (attribution normalization, renderers, metric definitions, result schema, ...).
 # Entries written under an older version are ignored and recomputed.
 CACHE_VERSION = 1
+TEXT_CACHE_VERSION = 3
+
+
+def cache_version(task: str) -> int:
+    return TEXT_CACHE_VERSION if task == "text" else CACHE_VERSION
 
 
 def model_fingerprint(model) -> str:
@@ -96,16 +101,16 @@ def get_precomputed(task: str, file_hash: str, model_name: str) -> Optional[dict
 
 
 def is_fully_cached(cached: Optional[dict], explainer_names: list[str],
-                    model_fp: Optional[str] = None, use_hpo: bool = False) -> bool:
+                    model_fp: Optional[str] = None, use_hpo: bool = False, *, task: str = "") -> bool:
     """True only if the entry covers every requested explainer AND is still valid.
 
-    Validity = written by the current CACHE_VERSION, computed in the same mode (HPO or
+    Validity = written by the task's current cache version, computed in the same mode (HPO or
     default params) and (when a fingerprint is given) produced by the same model weights.
     Anything else falls through to a real run.
     """
     if not cached:
         return False
-    if cached.get("cache_version") != CACHE_VERSION:
+    if cached.get("cache_version") != cache_version(task):
         return False
     if bool(cached.get("hpo")) != use_hpo:
         return False

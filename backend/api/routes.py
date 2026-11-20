@@ -125,7 +125,7 @@ async def explain(
             except Exception:
                 return None
         model_fp = await loop.run_in_executor(None, _fp)
-    if precompute_cache.is_fully_cached(cached, names, model_fp, use_hpo=use_hpo):
+    if precompute_cache.is_fully_cached(cached, names, model_fp, use_hpo=use_hpo, task=task):
         loop.run_in_executor(None, precompute_cache.serve_precomputed,
                              job_id, task, model_name, file_hash, names, ranking_metric, cached)
     else:
