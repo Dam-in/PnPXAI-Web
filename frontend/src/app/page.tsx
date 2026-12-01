@@ -161,8 +161,9 @@ export default function Home() {
     resetAll();
   };
 
-  // Built-in text samples require precomputed HPO results. Image samples request HPO
-  // with a live fallback. Custom image/text inputs offer a choice; time-series uses defaults.
+  // Built-in text samples prefer precomputed HPO results and compute live on a cache miss.
+  // Image samples request HPO with a live fallback. Custom image/text inputs offer a
+  // choice; time-series uses defaults.
   const handleExplain = async () => {
     if (!task || !model || !inputData) return;
     if (task === "timeseries") return runExplain(false);

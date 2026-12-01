@@ -138,7 +138,6 @@ async def explain(
     loop = asyncio.get_running_loop()
 
     # A window-click re-explain requests a different time-series backtest.
-    # Built-in text samples require a valid HPO cache before creating a job.
     file_hash = precompute_cache.file_sha256(contents)
     skip_cache = ts_window_index is not None or ts_target_step is not None or model_name in DIAGNOSIS_MODELS
     cached = None if skip_cache else precompute_cache.get_precomputed(task, file_hash, model_name)
@@ -154,13 +153,18 @@ async def explain(
                 return None
         model_fp = await loop.run_in_executor(None, _fp)
     cache_hit = precompute_cache.is_fully_cached(cached, names, model_fp, use_hpo=use_hpo, task=task)
-    if text_sample and (
-        not cache_hit
-        or model_fp in (None, "unknown")
-        or cached.get("model_fp") != model_fp
-        or not precompute_cache.has_visualizations(task, model_name, file_hash, names, cached)
-    ):
-        raise HTTPException(status_code=503, detail="Precomputed HPO results are unavailable for this text sample.")
+    if text_sample:
+        cache_hit = bool(
+            cache_hit
+            and model_fp not in (None, "unknown")
+            and cached.get("model_fp") == model_fp
+            and precompute_cache.has_visualizations(task, model_name, file_hash, names, cached)
+        )
+        if not cache_hit:
+            # Caches may be missing after an explainer/model update. The bundled sample
+            # still runs through the ordinary HPO pipeline; precomputation is an
+            # optimization and must not make a valid sample unavailable.
+            print(f"[explain] No complete HPO cache for {model_name}/{data_name}; computing live.")
 
     job_id = str(uuid.uuid4())
     store_uploaded_data(job_id, data, task)
