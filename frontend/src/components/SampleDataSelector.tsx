@@ -52,6 +52,18 @@ const SAMPLE_INFO: Record<string, { desc: string; source: string; url?: string; 
     url: "https://physionet.org/content/ptb-xl-plus/1.0.0/",
     task: "timeseries",
   },
+  "PTB-XL_lead_ii_normal.csv": {
+    desc: "Single-lead ECG sample from the held-out PTB-XL test fold. Uses Lead II at 100 Hz.",
+    source: "PhysioNet PTB-XL · CC BY 4.0",
+    url: "https://physionet.org/content/ptb-xl/1.0.3/",
+    task: "timeseries",
+  },
+  "PTB-XL_lead_ii_abnormal.csv": {
+    desc: "Single-lead ECG sample from the held-out PTB-XL test fold. Uses Lead II at 100 Hz.",
+    source: "PhysioNet PTB-XL · CC BY 4.0",
+    url: "https://physionet.org/content/ptb-xl/1.0.3/",
+    task: "timeseries",
+  },
   // Both samples use the same window from PTB-XL ECG record 9 (test fold 10).
   "PTB-XL_univariate.csv": {
     desc: "Univariate ECG at 100 Hz. Lead II is used to predict its next 96 samples.",
@@ -172,12 +184,11 @@ export default function SampleDataSelector({ task, model, onSampleSelect, disabl
   const [previews, setPreviews] = useState<Record<string, string>>({});
   const [infoOpen, setInfoOpen] = useState<string | null>(null);
 
-  // Images get thumbnail cards and text a list with a one-line preview; both are small
-  // enough to fetch up front. Time-series samples run to tens of MB, so that task gets a
-  // dropdown and nothing is fetched until selection.
+  // Images get thumbnail cards. Text and time-series use the compact button list; only
+  // the small text files are fetched up front for previews.
   const usePreviewCards = task === "image";
-  const useList = task === "text";
-  const fetchPreviews = usePreviewCards || useList;
+  const useList = task === "text" || task === "timeseries";
+  const fetchPreviews = usePreviewCards || task === "text";
 
   useEffect(() => {
     if (!task) { setSamples([]); setSelected(""); return; }
@@ -244,7 +255,7 @@ export default function SampleDataSelector({ task, model, onSampleSelect, disabl
                 <p className={`flex-1 min-w-0 truncate text-[0.6875rem] leading-tight ${
                   isIncompat ? "text-gray-400" : isSelected ? "text-blue-700 font-semibold" : "text-gray-700 font-medium"
                 }`}>
-                  Sample {index + 1}
+                  {task === "text" ? `Sample ${index + 1}` : displayName(s.name)}
                 </p>
                 {info && (
                   <InfoBadge
@@ -257,7 +268,7 @@ export default function SampleDataSelector({ task, model, onSampleSelect, disabl
                 )}
                 <DownloadLink task={task} name={s.name} />
               </div>
-              {previews[s.name] && (
+              {task === "text" && previews[s.name] && (
                 <p className="text-[0.625rem] text-gray-400 leading-tight truncate mt-0.5">{previews[s.name]}</p>
               )}
               {isIncompat && s.reason && <p className="text-[0.5rem] text-red-400 truncate">{s.reason}</p>}
