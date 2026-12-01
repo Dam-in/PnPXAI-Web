@@ -1,5 +1,7 @@
 """Token-level perturbation explainers for text embedding inputs."""
 
+import copy
+
 import torch
 from captum.attr import FeatureAblation, Occlusion
 
@@ -7,12 +9,22 @@ from captum.attr import FeatureAblation, Occlusion
 class _TextPerturbationExplainer:
     """Adapt Captum perturbation methods to the platform's (B, tokens, hidden) input."""
 
-    def __init__(self, model, baseline=None):
+    def __init__(self, model, baseline=None, baseline_mode="mask"):
         self.model = model
         self.baseline = baseline
+        self.baseline_mode = baseline_mode
+
+    def get_tunables(self):
+        return {"baseline_mode": (list, {"choices": ["mask", "zero"]})}
+
+    def set_kwargs(self, **kwargs):
+        clone = copy.copy(self)
+        for name, value in kwargs.items():
+            setattr(clone, name, value)
+        return clone
 
     def _baseline_for(self, inputs):
-        if self.baseline is None:
+        if self.baseline is None or self.baseline_mode == "zero":
             return torch.zeros_like(inputs)
         baseline = self.baseline.to(device=inputs.device, dtype=inputs.dtype)
         return baseline.expand_as(inputs)
@@ -40,8 +52,18 @@ class TextFeatureAblation(_TextPerturbationExplainer):
 class TextOcclusion(_TextPerturbationExplainer):
     """Measure local phrase effects with a sliding window of up to three tokens."""
 
+    def __init__(self, model, baseline=None, baseline_mode="mask", window_tokens=3):
+        super().__init__(model, baseline=baseline, baseline_mode=baseline_mode)
+        self.window_tokens = window_tokens
+
+    def get_tunables(self):
+        return {
+            **super().get_tunables(),
+            "window_tokens": (int, {"low": 1, "high": 5}),
+        }
+
     def attribute(self, inputs, targets):
-        window_tokens = min(3, inputs.shape[1])
+        window_tokens = min(self.window_tokens, inputs.shape[1])
         return Occlusion(self.model).attribute(
             inputs,
             sliding_window_shapes=(window_tokens, inputs.shape[-1]),
