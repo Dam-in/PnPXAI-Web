@@ -70,6 +70,12 @@ are `ptbxl_diagnosis.pt` (12-lead) and `ptbxl_diagnosis_lead_ii.pt` (Lead II).
 The two models use separate sample files and waveform annotations. Only the
 Lead II model appears in the demo's model picker.
 
+The 1D CAM methods retain both signs of the abnormal-minus-normal contrast.
+Guided Grad-CAM gates gradients through GELU activations for each direction.
+LRP and RAP operate on an equivalent signed model head. LIME and KernelSHAP
+mask 250 ms time groups against the same smoothed ECG reference and distribute
+each group coefficient across its samples.
+
 #### ECG explanation evaluation
 
 The ECG classifier evaluates each explainer at lead-by-time sample resolution.
@@ -101,14 +107,15 @@ and weight upload endpoints. The compatible explainers depend on the model.
 ## XAI Explainers
 
 Image and text use **PnPXAI architecture detection** to determine available
-explainers. The ECG classifier exposes the five methods in the gradient family.
+explainers. The ECG classifier offers the gradient family and nine additional
+methods adapted to the 1D ECG model.
 
 | Task | Model | Explainers |
 |---|---|---|
 | Image | ResNet-50, VGG-16 | 11 — Gradient, Gradient×Input, SmoothGrad, VarGrad, IntegratedGradients, GradCAM, GuidedGradCAM, LRP (Uniform Epsilon), RAP, LIME, KernelSHAP |
 | Image | DenseNet-121 | 9 — the above minus LRP and RAP |
 | Text | BERT (ToxiGen) | 8 — gradient family + LRP (Uniform Epsilon) + LIME + KernelSHAP |
-| Time-Series | Lead II ECG classifier | 5 — gradient family |
+| Time-Series | Lead II ECG classifier | 14 — gradient family, Grad-CAM, Guided Grad-CAM, four LRP variants, RAP, LIME, and KernelSHAP |
 
 "Gradient family" = Gradient, Gradient×Input, SmoothGrad, VarGrad, IntegratedGradients.
 
