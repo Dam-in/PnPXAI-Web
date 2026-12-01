@@ -207,6 +207,9 @@ def _load_imagenet_labels() -> list[str]:
 
 
 def _get_pnpxai_explainer(name: str):
+    if name in {"TextFeatureAblation", "TextOcclusion"}:
+        from backend.explainers import text_perturbation
+        return getattr(text_perturbation, name)
     from pnpxai import explainers as exp_mod
     cls = getattr(exp_mod, name, None)
     if cls is None:
@@ -724,6 +727,20 @@ def run_explanation_pipeline(
                     active_model = _TextInputIdsWrapper(model)
                     active_inp = text_input_ids.clone()
                     explainer_instance = ExplainerClass(active_model, feature_mask_fn=NoMask1d())
+                elif task == "text" and exp_name in {"TextFeatureAblation", "TextOcclusion"}:
+                    tokenizer = handler.get_tokenizer(model_name)
+                    mask_id = tokenizer.mask_token_id
+                    if mask_id is None:
+                        mask_id = tokenizer.unk_token_id
+                    if mask_id is None:
+                        mask_id = tokenizer.pad_token_id
+                    if mask_id is None:
+                        raise ValueError("Text perturbation explainers need a mask, unknown, or pad token.")
+                    baseline_ids = torch.tensor([[mask_id]], device=input_tensor.device)
+                    baseline = explainer_model.embedding_layer(baseline_ids).detach()
+                    active_model = explainer_model
+                    active_inp = input_tensor.clone()
+                    explainer_instance = ExplainerClass(active_model, baseline=baseline)
                 elif exp_name in _STATE_MUTATING_EXPLAINERS:
                     _dev = model_device(explainer_model)
                     try:

@@ -114,7 +114,7 @@ methods adapted to the 1D ECG model.
 |---|---|---|
 | Image | ResNet-50, VGG-16 | 11 — Gradient, Gradient×Input, SmoothGrad, VarGrad, IntegratedGradients, GradCAM, GuidedGradCAM, LRP (Uniform Epsilon), RAP, LIME, KernelSHAP |
 | Image | DenseNet-121 | 9 — the above minus LRP and RAP |
-| Text | BERT (ToxiGen) | 8 — gradient family + LRP (Uniform Epsilon) + LIME + KernelSHAP |
+| Text | BERT (ToxiGen) | 10 — gradient family + LRP (Uniform Epsilon) + LIME + KernelSHAP + Feature Ablation + Occlusion |
 | Time-Series | Lead II ECG classifier | 14 — gradient family, Grad-CAM, Guided Grad-CAM, four LRP variants, RAP, LIME, and KernelSHAP |
 
 "Gradient family" = Gradient, Gradient×Input, SmoothGrad, VarGrad, IntegratedGradients.
@@ -128,8 +128,14 @@ every sample × model × explainer combination:
 - **RAP** has no rule for `adaptive_avg_pool2d` (DenseNet).
 - **Image shows one LRP variant only** — PnPXAI also recommends Epsilon+, Epsilon-γ-box
   and α2β1, but only Uniform Epsilon is exposed for image models.
+- Text also includes token-level Feature Ablation and Occlusion on the BERT embedding
+  wrapper. PnPXAI's other package explainers are not all text attribution methods:
+  DeepLiftShap is convolution-only, LEAR generates counterfactuals, and the attention
+  rollout methods are not part of `TextModality`'s supported explainer set. The three
+  extra LRP rules exposed by `TextModality` returned non-finite values on the bundled
+  BERT model, so they are omitted.
 
-Text uses the detected list as-is, with nothing filtered out.
+Text uses the model-detected list plus the two verified token-perturbation methods above.
 
 ### Evaluation Metrics
 | Task | Metrics |

@@ -17,6 +17,8 @@ _META = {
     "SmoothGrad":             ("SmoothGrad", 5, 3),
     "VarGrad":                ("VarGrad", 5, 4),
     "IntegratedGradients":    ("Integrated Gradients", 5, 5),
+    "TextFeatureAblation":    ("Feature Ablation", 10, 6),
+    "TextOcclusion":          ("Occlusion", 10, 7),
     "GradCam":                ("Grad-CAM", 3, 10),
     "GuidedGradCam":          ("Guided Grad-CAM", 3, 11),
     "AttentionRollout":       ("Attention Rollout", 3, 12),
@@ -32,6 +34,7 @@ _META = {
 }
 _DEFAULT_TIME = 5
 _DEFAULT_ORDER = 50
+_TEXT_EXTRA_EXPLAINERS = ("TextFeatureAblation", "TextOcclusion")
 
 # Cache raw pnpxai detection per model, keyed the same way for both the /explainers
 # and /recommend endpoints, so a given (task, model) only ever runs XaiRecommender's
@@ -110,7 +113,12 @@ def detect_explainers(model, modality, cache_key: Optional[str] = None,
     exclude = exclude or set()
     names = _detect_raw(model, modality, cache_key)["explainer_names"]
     if names is None:
-        return [e for e in _fallback() if e["name"] not in exclude]
+        names = [entry["name"] for entry in _fallback()]
+    # PnPXAI's TextModality recommends only gradient/relevance methods and LIME/SHAP.
+    # These Captum token-perturbation methods work on the platform's embedding wrapper,
+    # so add them alongside the model-detected methods for text models.
+    if type(modality).__name__ == "TextModality":
+        names = list(names) + list(_TEXT_EXTRA_EXPLAINERS)
     result = sorted(
         (_entry(n) for n in names if n not in exclude),
         key=_order,

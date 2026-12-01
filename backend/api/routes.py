@@ -220,7 +220,9 @@ async def recommend_explainers(task: str = Query(...), model: str = Query(...)):
         available_names = {e["name"] for e in handler.get_explainers(model) if e.get("compatible", True)}
         recommended_names = recommended_names or []
         return {
-            "recommended": [n for n in recommended_names if n in available_names],
+            "recommended": [n for n in recommended_names if n in available_names]
+                           + ([n for n in ("TextFeatureAblation", "TextOcclusion") if n in available_names]
+                              if task == "text" else []),
             "detected_architectures": detected_arch_names,
         }
     except Exception as e:
@@ -265,6 +267,11 @@ def _run_detect_rank(job_id: str, task: str, model_name: str, input_data):
         all_names = [e.__name__ for e in explainers_list]
         available = {e["name"] for e in handler.get_explainers(model_name) if e.get("compatible", True)}
         explainer_names = [n for n in all_names if n in available]
+        if task == "text":
+            explainer_names.extend(
+                n for n in ("TextFeatureAblation", "TextOcclusion")
+                if n in available and n not in explainer_names
+            )
         explainer_info_map = {e["name"]: e for e in handler.get_explainers(model_name)}
 
         job["total"] = len(explainer_names)
@@ -346,6 +353,20 @@ def _run_detect_rank(job_id: str, task: str, model_name: str, input_data):
                     active_model = _TextInputIdsWrapper(model)
                     active_inp = text_input_ids.clone()
                     exp_inst = ExplainerClass(active_model, feature_mask_fn=NoMask1d())
+                elif task == "text" and exp_name in {"TextFeatureAblation", "TextOcclusion"}:
+                    tokenizer = handler.get_tokenizer(model_name)
+                    mask_id = tokenizer.mask_token_id
+                    if mask_id is None:
+                        mask_id = tokenizer.unk_token_id
+                    if mask_id is None:
+                        mask_id = tokenizer.pad_token_id
+                    if mask_id is None:
+                        raise ValueError("Text perturbation explainers need a mask, unknown, or pad token.")
+                    baseline_ids = torch.tensor([[mask_id]], device=input_tensor.device)
+                    baseline = explainer_model.embedding_layer(baseline_ids).detach()
+                    active_model = explainer_model
+                    active_inp = input_tensor.clone()
+                    exp_inst = ExplainerClass(active_model, baseline=baseline)
                 elif exp_name in _STATE_MUTATING:
                     active_model = copy.deepcopy(explainer_model)
                     active_inp = input_tensor.clone()
