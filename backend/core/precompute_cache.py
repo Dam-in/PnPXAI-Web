@@ -18,7 +18,7 @@ import threading
 from typing import Optional
 
 from backend.core.job_manager import (
-    VISUALIZATION_DIR, update_job_status, update_job_predictions,
+    VISUALIZATION_DIR, update_job_status, update_job_predictions, update_job_forecast,
     update_job_result, rank_completed_results, is_cancel_requested, settle_cancelled_job,
 )
 
@@ -30,10 +30,15 @@ MANIFEST_PATH = os.path.join(PRECOMPUTED_DIR, "manifest.json")
 # Entries written under an older version are ignored and recomputed.
 CACHE_VERSION = 1
 TEXT_CACHE_VERSION = 3
+TIMESERIES_CACHE_VERSION = 8
 
 
 def cache_version(task: str) -> int:
-    return TEXT_CACHE_VERSION if task == "text" else CACHE_VERSION
+    if task == "text":
+        return TEXT_CACHE_VERSION
+    if task == "timeseries":
+        return TIMESERIES_CACHE_VERSION
+    return CACHE_VERSION
 
 
 def model_fingerprint(model) -> str:
@@ -115,8 +120,14 @@ def is_fully_cached(cached: Optional[dict], explainer_names: list[str],
         return False
     if model_fp is not None and cached.get("model_fp") not in (None, model_fp):
         return False
-    have = {r["explainer_name"] for r in cached.get("results", [])}
-    return all(name in have for name in explainer_names)
+    by_name = {r["explainer_name"]: r for r in cached.get("results", [])}
+    for name in explainer_names:
+        result = by_name.get(name)
+        if result is None:
+            return False
+        if result.get("forecast_wave_intervals") and result.get("forecast_fidelity") is None:
+            return False
+    return True
 
 
 def has_visualizations(task: str, model_name: str, file_hash: str,
@@ -153,6 +164,8 @@ def _serve_precomputed(
 
     if cached.get("predictions"):
         update_job_predictions(job_id, cached["predictions"])
+    if cached.get("forecast"):
+        update_job_forecast(job_id, cached["forecast"])
 
     src_dir = sample_cache_dir(task, model_name, file_hash)
     dest_dir = os.path.join(VISUALIZATION_DIR, job_id)
@@ -178,11 +191,14 @@ def _serve_precomputed(
             "status": cached_r["status"],
             "visualization_url": f"/api/jobs/{job_id}/visualizations/{name}.png" if cached_r["status"] == "completed" else None,
             "mu_fidelity": cached_r.get("mu_fidelity"),
+            "forecast_fidelity": cached_r.get("forecast_fidelity"),
             "abpc": cached_r.get("abpc"),
             "sensitivity": cached_r.get("sensitivity"),
             "complexity": cached_r.get("complexity"),
             "error_message": cached_r.get("error_message"),
             "token_attributions": cached_r.get("token_attributions"),
+            "forecast_wave_intervals": cached_r.get("forecast_wave_intervals"),
+            "ig_completeness": cached_r.get("ig_completeness"),
             "hpo_params": cached_r.get("hpo_params"),
             "hpo_seconds": cached_r.get("hpo_seconds"),
         }

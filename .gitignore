@@ -32,7 +32,16 @@ out/
 
 # Sample Related
 moment
-sample_data
+/sample_data/*
+!/sample_data/timeseries/
+/sample_data/timeseries/*
+!/sample_data/timeseries/PTB-XL_univariate.csv
+!/sample_data/timeseries/PTB-XL_multivariate.csv
+!/sample_data/timeseries/PTB-XL_forecast_regions.json
+!/sample_data/timeseries/PTB-XL_normal.*
+!/sample_data/timeseries/PTB-XL_abnormal.*
+!/sample_data/timeseries/PTB-XL_lead_ii_*.csv
+!/sample_data/timeseries/PTB-XL_lead_ii_*.json
 
 # Local model weights (also see models/.gitignore)
 /models/

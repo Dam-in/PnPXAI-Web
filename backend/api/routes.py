@@ -1,3 +1,4 @@
+from pathlib import Path
 import asyncio
 import math
 import uuid
@@ -66,12 +67,32 @@ async def explain(
         None, description="Time-series only: re-anchor the backtest so this chained "
                            "window's context is what's explained (a chart window click)."
     ),
+    ts_target_step: Optional[int] = Query(None, ge=0, le=95, description="Zero-based MOMENT forecast point."),
     use_hpo: bool = Query(False, description="Image/text only: tune each explainer's hyperparameters (HPO) before explaining"),
     file: UploadFile = File(...),
 ):
     contents = await file.read()
     if len(contents) > MAX_FILE_SIZE:
         raise HTTPException(status_code=400, detail="File too large. Maximum size is 10MB.")
+    from backend.models.ecg_diagnosis import DIAGNOSIS_MODELS
+
+    if task == "timeseries" and model_name in DIAGNOSIS_MODELS:
+        if data_name not in DIAGNOSIS_MODELS[model_name][2]:
+            raise HTTPException(status_code=400, detail="Choose a built-in normal or abnormal ECG sample.")
+        try:
+            contents = Path("sample_data/timeseries", data_name).read_bytes()
+        except FileNotFoundError as error:
+            raise HTTPException(status_code=404, detail="ECG diagnosis sample not found.") from error
+    if ts_target_step is not None and (task, model_name) != ("timeseries", "moment"):
+        raise HTTPException(status_code=400, detail="Forecast point selection is available for MOMENT ECG forecasts.")
+    if (task, model_name) == ("timeseries", "moment") and data_name is not None:
+        from backend.core.ecg_forecast_groups import SAMPLES
+        if data_name not in SAMPLES:
+            raise HTTPException(status_code=400, detail="Choose a built-in MOMENT forecast sample.")
+        try:
+            contents = Path("sample_data/timeseries", data_name).read_bytes()
+        except FileNotFoundError as error:
+            raise HTTPException(status_code=404, detail="Forecast ECG sample not found.") from error
     text_sample = task == "text" and data_name is not None
     if text_sample:
         if not data_name or os.path.basename(data_name) != data_name:
@@ -110,7 +131,7 @@ async def explain(
         raise HTTPException(status_code=400, detail="At least one explainer must be selected.")
 
     # Normalize ranking metric - default to "average" if invalid or missing
-    valid_metrics = ("average", "mu_fidelity", "abpc", "sensitivity", "complexity")
+    valid_metrics = ("average", "mu_fidelity", "forecast_fidelity", "abpc", "sensitivity", "complexity")
     if ranking_metric not in valid_metrics:
         ranking_metric = "average"
 
@@ -119,13 +140,16 @@ async def explain(
     # A window-click re-explain requests a different time-series backtest.
     # Built-in text samples require a valid HPO cache before creating a job.
     file_hash = precompute_cache.file_sha256(contents)
-    cached = None if ts_window_index is not None else precompute_cache.get_precomputed(task, file_hash, model_name)
+    skip_cache = ts_window_index is not None or ts_target_step is not None or model_name in DIAGNOSIS_MODELS
+    cached = None if skip_cache else precompute_cache.get_precomputed(task, file_hash, model_name)
     model_fp = None
     if cached:
         # Loading a model can be slow (MOMENT-large is GBs) — keep it off the event loop.
         def _fp():
             try:
-                return precompute_cache.model_fingerprint(handler.load_model(model_name))
+                model = (handler.load_model(model_name, dataset=data_name)
+                         if task == "timeseries" else handler.load_model(model_name))
+                return precompute_cache.model_fingerprint(model)
             except Exception:
                 return None
         model_fp = await loop.run_in_executor(None, _fp)
@@ -149,7 +173,7 @@ async def explain(
         loop.run_in_executor(None, run_explanation_pipeline,
                              job_id, task, model_name, names, ranking_metric,
                              {"data_name": data_name, "ts_window_index": ts_window_index,
-                              "use_hpo": use_hpo})
+                              "ts_target_step": ts_target_step, "use_hpo": use_hpo})
 
     return {"job_id": job_id}
 
@@ -705,11 +729,12 @@ async def get_original_data(job_id: str, filename: str):
 async def get_samples(task: str, model: Optional[str] = Query(None)):
     """List available sample data files for a task. For timeseries, includes channel count and compatibility."""
     import glob
+    from backend.models.ecg_diagnosis import UNIVARIATE_MODEL_NAME, UNIVARIATE_SAMPLES
     sample_dir = os.path.join("sample_data", task)
     if not os.path.exists(sample_dir):
         return []
     # Priority ordering: listed files appear first, rest alphabetical
-    _PRIORITY = {"timeseries": ["boiler.csv", "ecg5000.csv"]}
+    _PRIORITY = {"timeseries": [*UNIVARIATE_SAMPLES, "PTB-XL_normal.csv", "PTB-XL_abnormal.csv", "PTB-XL_univariate.csv", "PTB-XL_multivariate.csv"]}
     files = glob.glob(os.path.join(sample_dir, "*"))
     priority_list = _PRIORITY.get(task, [])
     def _sort_key(fp):
@@ -721,6 +746,8 @@ async def get_samples(task: str, model: Optional[str] = Query(None)):
     # server — the client just receives the already-filtered list. Models that aren't
     # tied to a corpus (ImageNet classifiers, custom uploads) offer everything.
     trained_on = None
+    if task == "timeseries" and model is None:
+        model = UNIVARIATE_MODEL_NAME
     if model:
         try:
             handler = get_task_handler(task)
@@ -735,8 +762,7 @@ async def get_samples(task: str, model: Optional[str] = Query(None)):
             continue
         entry: dict = {"name": name, "path": f"/{task}/{name}"}
 
-        # For timeseries, report the channel count. Every forecaster here embeds each
-        # variate over the time axis, so any channel count runs — nothing to reject.
+        # Report the channel count for the already-filtered time-series samples.
         if task == "timeseries" and name.endswith(".csv"):
             try:
                 from backend.tasks.timeseries import _parse_ts_csv

@@ -214,8 +214,53 @@ def _get_pnpxai_explainer(name: str):
     return cls
 
 
+_per_sample_sensitivity_cls = None
+
+
+def _get_per_sample_sensitivity_cls():
+    """PnPXAI's Sensitivity, but re-explaining its noisy copies one sample at a time.
+
+    Sensitivity re-explains n_iter (8) noisy copies of the input in a single call, and
+    explainers that expand the batch internally multiply that again — IG runs
+    batch × n_steps forward/backward passes at once, so an HPO-tuned n_steps of 50+ on a
+    224px CNN asks for 400-800 images in one go and OOMs a 24 GB GPU (Sensitivity then
+    came back None). One sample at a time costs what the original attribution did, which
+    has already succeeded by the time a metric runs; the result is identical.
+
+    The wrapping happens in evaluate() rather than at construction so it survives
+    set_explainer(), which the HPO Objective calls with each trial's explainer.
+    """
+    global _per_sample_sensitivity_cls
+    if _per_sample_sensitivity_cls is None:
+        from pnpxai.evaluator.metrics import Sensitivity
+        from pnpxai.explainers.base import Explainer
+
+        class PerSampleSensitivity(Sensitivity):
+            def evaluate(self, inputs, targets, attributions=None):
+                explainer = self.explainer
+                if not isinstance(explainer, Explainer):
+                    return super().evaluate(inputs, targets, attributions)
+
+                def attribute(inp, tgt):
+                    return torch.cat([
+                        explainer.attribute(inp[i:i + 1], tgt[i:i + 1])
+                        for i in range(inp.shape[0])
+                    ])
+
+                self.explainer = attribute
+                try:
+                    return super().evaluate(inputs, targets, attributions)
+                finally:
+                    self.explainer = explainer
+
+        _per_sample_sensitivity_cls = PerSampleSensitivity
+    return _per_sample_sensitivity_cls
+
+
 def _get_pnpxai_metric(name: str, model, explainer_instance=None):
     from pnpxai.evaluator import metrics as met_mod
+    if name == "Sensitivity":
+        return _get_per_sample_sensitivity_cls()(model=model, explainer=explainer_instance)
     cls = getattr(met_mod, name, None)
     if cls is None:
         raise ValueError(f"PnPXAI metric not found: {name}")
@@ -324,6 +369,7 @@ def _run_text_inference(handler, model, raw_text, model_name):
 def _run_ts_backtest(
     job_id: str, model, input_tensor: torch.Tensor, input_data: dict,
     window_index: Optional[int] = None, data_name: Optional[str] = None,
+    target_step: int = 0,
 ) -> torch.Tensor:
     """Back-test a forecasting model against the tail of the uploaded series and record
     the result for the Input & Result chart.
@@ -354,9 +400,20 @@ def _run_ts_backtest(
     """
     seq_len = getattr(model, "SEQ_LEN", 96)
     pred_len = getattr(model, "PRED_LEN", 96)
+    if not 0 <= target_step < pred_len:
+        raise ValueError(f"Forecast step must be in [0, {pred_len - 1}].")
     total = input_tensor.shape[-1]
     labels = input_data.get("time_labels")
     timestamps = input_data.get("timestamps")
+
+    target_lead = getattr(model, "target_lead", None)
+    target_index = None
+    if target_lead is not None:
+        col_names = input_data.get("col_names", [])
+        if tuple(col_names) != model.input_leads:
+            raise ValueError(f"MOMENT expects ECG columns in this order: {', '.join(model.input_leads)}")
+        target_index = col_names.index(target_lead)
+        labels = [f"{i / model.sampling_rate_hz:.2f}s" for i in range(total)]
 
     has_actual = total >= seq_len + pred_len
     if has_actual:
@@ -468,15 +525,25 @@ def _run_ts_backtest(
         hz_labels = [f"+{i + 1}" for i in range(pred_len)]
 
     col_names = input_data.get("col_names") or [f"var_{i + 1}" for i in range(context.shape[1])]
+    chart_context = context
+    chart_actual = actual
+    chart_names = col_names
+    attributed_channel = model.channel_for(len(col_names)) if hasattr(model, "channel_for") else 0
+    chart_channel = attributed_channel
+    if target_index is not None:
+        chart_context = context[:, target_index:target_index + 1]
+        chart_actual = actual[:, target_index:target_index + 1] if actual is not None else None
+        chart_names = [target_lead]
+        chart_channel = 0
+        attributed_channel = target_index
     update_job_forecast(job_id, {
-        "col_names": col_names,
-        "context": context[0].transpose(0, 1).detach().cpu().tolist(),
+        "col_names": chart_names,
+        "context": chart_context[0].transpose(0, 1).detach().cpu().tolist(),
         "predicted": predicted.detach().cpu().tolist(),
-        "actual": actual[0].transpose(0, 1).detach().cpu().tolist() if actual is not None else None,
+        "actual": chart_actual[0].transpose(0, 1).detach().cpu().tolist() if chart_actual is not None else None,
         "context_labels": ctx_labels,
         "horizon_labels": hz_labels,
-        "attributed_channel": (model.channel_for(len(col_names))
-                               if hasattr(model, "channel_for") else 0),
+        "attributed_channel": chart_channel,
         # So the chart can mark where each chained pred_len window ends, and highlight
         # which one (0-based within *this* response's own chain) `context` describes.
         "window_len": pred_len,
@@ -486,6 +553,7 @@ def _run_ts_backtest(
         # both are 0 -- and they display differently: the default shows the whole chain
         # to choose from, a selection shows only the chosen window.
         "window_selected": window_index is not None,
+        "explained_step": target_step,
     })
 
     # Keep rendering aligned with what was actually explained — including the labels, or
@@ -494,17 +562,19 @@ def _run_ts_backtest(
     input_data["tensor"] = context
     if ctx_labels:
         input_data["time_labels"] = ctx_labels
-    # The single step the explainers attribute: the explained window's first predicted
-    # timestep, every channel. The attribution plots draw it just past the input window
-    # so the history and the thing that history explains sit in one picture.
-    first_step = canonical_w * pred_len
-    input_data["next_pred"] = predicted[first_step].detach().cpu().numpy()
+    # Align the renderer with the selected output time step.
+    first_step = canonical_w * pred_len + target_step
+    next_pred = predicted[first_step].detach().cpu().numpy()
+    if target_index is not None:
+        input_data["next_pred"] = np.full(len(col_names), np.nan)
+        input_data["next_pred"][target_index] = next_pred[0]
+    else:
+        input_data["next_pred"] = next_pred
     input_data["next_pred_label"] = hz_labels[first_step] if hz_labels else None
     # Which channel that scalar belongs to. Every channel's attribution is a gradient of
     # this one value, so only this channel's forecast may be drawn next to it -- a row
     # showing its own next step would read as if the colours on that row explained it.
-    input_data["attributed_channel"] = (model.channel_for(len(col_names))
-                                        if hasattr(model, "channel_for") else 0)
+    input_data["attributed_channel"] = attributed_channel
     return context
 
 
@@ -542,6 +612,14 @@ def run_explanation_pipeline(
 
         # Task-specific inference
         tokens_for_viz = None
+        from backend.models.ecg_diagnosis import DIAGNOSIS_MODELS
+        if task == "timeseries" and model_name in DIAGNOSIS_MODELS:
+            from backend.core.ecg_diagnosis_explanation import run_ecg_diagnosis_explanation
+            run_ecg_diagnosis_explanation(
+                job_id, model, handler.preprocess_input(raw_data), model_name, params.get("data_name"), explainer_names,
+            )
+            return
+
         text_input_ids = None
         explainer_model = model  # model used for explainer (may be wrapper for text)
         if task == "image":
@@ -576,7 +654,11 @@ def run_explanation_pipeline(
                     job_id, model, input_tensor, input_data,
                     window_index=params.get("ts_window_index"),
                     data_name=params.get("data_name"),
+                    target_step=params.get("ts_target_step") or 0,
                 )
+                if model_name == "moment" and params.get("ts_target_step"):
+                    from backend.models.moment_ecg import MomentForecastTarget
+                    explainer_model = MomentForecastTarget(model, params["ts_target_step"]).eval()
                 target_class = 0
             else:
                 input_tensor = input_data if isinstance(input_data, torch.Tensor) else None
@@ -597,6 +679,7 @@ def run_explanation_pipeline(
         os.makedirs(job_dir, exist_ok=True)
 
         all_results = []
+        ecg_metrics = None
 
         for exp_name in explainer_names:
             if is_cancel_requested(job_id):
@@ -703,10 +786,18 @@ def run_explanation_pipeline(
                 _raise_if_cancelled(job_id)
                 update_result_step(job_id, exp_name, attribution_step)
                 signed_text_attribution = None
+                ig_completeness = None
+                forecast_ig = task == "timeseries" and model_name == "moment" and exp_name == "IntegratedGradients"
                 if active_inp is not None:
                     # Use sliding window for large timeseries
                     ts_window_size = params.get("window_size", 512)
-                    if task == "timeseries" and active_inp.dim() == 3 and active_inp.shape[-1] > ts_window_size:
+                    if forecast_ig:
+                        from backend.core.forecast_ig import ForecastIntegratedGradients
+                        explainer_instance = ForecastIntegratedGradients(active_model)
+                        attribution_raw, ig_completeness = explainer_instance.checked_attribute(
+                            active_inp, target_tensor, lambda: _raise_if_cancelled(job_id),
+                        )
+                    elif task == "timeseries" and active_inp.dim() == 3 and active_inp.shape[-1] > ts_window_size:
                         update_result_step(job_id, exp_name, f"{attribution_step} (sliding window)")
                         attribution_raw = _sliding_window_attribution(
                             explainer_instance, active_inp, target_tensor,
@@ -741,8 +832,32 @@ def run_explanation_pipeline(
                     attribution = np.zeros(10)
                     attribution_raw = torch.zeros(1, 10)
 
-                # Compute metrics (MuFidelity not compatible with text embeddings)
+                forecast_wave_intervals = None
+                if task == "timeseries" and model_name == "moment" and active_inp is not None:
+                    from backend.core.ecg_forecast_groups import ECGForecastMetrics, summarize_forecast_intervals
+                    forecast_wave_intervals = summarize_forecast_intervals(
+                        attribution_raw, params.get("data_name"), tuple(active_inp.shape[1:]),
+                    )
+
                 metric_values = {}
+                if forecast_wave_intervals:
+                    _raise_if_cancelled(job_id)
+                    update_result_step(job_id, exp_name, "Evaluating individual ECG intervals")
+                    if ecg_metrics is None:
+                        ecg_metrics = ECGForecastMetrics(
+                            active_model, active_inp, forecast_wave_intervals, params.get("data_name"),
+                        )
+                    metric_values["forecast_fidelity"] = ecg_metrics.fidelity(forecast_wave_intervals)
+                    metric_values["interval_compactness"] = ecg_metrics.compactness(forecast_wave_intervals)
+                    try:
+                        metric_values["interval_robustness"] = ecg_metrics.robustness(
+                            forecast_wave_intervals, explainer_instance, target_tensor,
+                            lambda: _raise_if_cancelled(job_id),
+                        )
+                    except _JobCancelled:
+                        raise
+                    except Exception:
+                        metric_values["interval_robustness"] = None
                 _METRIC_LABELS = {
                     "MuFidelity": "Evaluating Fidelity",
                     "AbPC":       "Evaluating AbPC",
@@ -753,7 +868,9 @@ def run_explanation_pipeline(
                 # AbPC scores the target *class probability*. A forecaster emits one
                 # continuous value, so AbPC's softmax is constant and its score is
                 # identically 0 — a misleading number rather than a measurement.
-                if task == "timeseries":
+                if forecast_wave_intervals:
+                    metric_list = []
+                elif task == "timeseries":
                     metric_list = ["Sensitivity", "Complexity"]
                 elif task == "text":
                     metric_list = ["AbPC", "Sensitivity", "Complexity"]
@@ -805,9 +922,14 @@ def run_explanation_pipeline(
                     "visualization_url": f"/api/jobs/{job_id}/visualizations/{exp_name}.png",
                     "mu_fidelity": round(metric_values.get("mufidelity") or 0, 4) if metric_values.get("mufidelity") is not None else None,
                     "abpc": round(metric_values.get("abpc") or 0, 4) if metric_values.get("abpc") is not None else None,
-                    "sensitivity": round(-(metric_values.get("sensitivity") or 0), 4) if metric_values.get("sensitivity") is not None else None,
-                    "complexity": round(-(metric_values.get("complexity") or 0), 4) if metric_values.get("complexity") is not None else None,
+                    "forecast_fidelity": metric_values.get("forecast_fidelity"),
+                    "sensitivity": (metric_values.get("interval_robustness") if forecast_wave_intervals
+                                    else round(-metric_values["sensitivity"], 4) if metric_values.get("sensitivity") is not None else None),
+                    "complexity": (metric_values.get("interval_compactness") if forecast_wave_intervals
+                                   else round(-metric_values["complexity"], 4) if metric_values.get("complexity") is not None else None),
                     "token_attributions": token_attributions,
+                    "forecast_wave_intervals": forecast_wave_intervals,
+                    "ig_completeness": ig_completeness,
                     "hpo_params": hpo_params,
                     "hpo_seconds": hpo_seconds,
                 }

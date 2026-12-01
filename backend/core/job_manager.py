@@ -6,7 +6,7 @@ import time
 from typing import Any, Optional, Union
 from PIL import Image
 
-from backend.api.schemas import JobStatus, ExplainerResult, PredictionItem, ForecastInfo
+from backend.api.schemas import JobStatus, ExplainerResult, PredictionItem, ForecastInfo, HeartRateInfo
 
 _jobs: dict[str, dict] = {}
 _data: dict[str, Union[Image.Image, str, bytes]] = {}
@@ -80,6 +80,7 @@ def get_job(job_id: str) -> Optional[JobStatus]:
             ranking_metric=job.get("ranking_metric", "mu_fidelity"),
             predictions=[PredictionItem(**p) for p in job["predictions"]] if job["predictions"] else None,
             forecast=ForecastInfo(**job["forecast"]) if job.get("forecast") else None,
+            heart_rate=HeartRateInfo(**job["heart_rate"]) if job.get("heart_rate") else None,
             original_data_url=f"/api/jobs/{job_id}/original/{original_file}",
             results=[ExplainerResult(**r) for r in job["results"]],
             error_message=job["error_message"],
@@ -136,6 +137,12 @@ def update_job_forecast(job_id: str, forecast: dict):
             _jobs[job_id]["forecast"] = forecast
 
 
+def update_job_heart_rate(job_id: str, heart_rate: dict):
+    with _lock:
+        if job_id in _jobs:
+            _jobs[job_id]["heart_rate"] = heart_rate
+
+
 def update_result_step(job_id: str, explainer_name: str, step: str):
     """Update the current_step of a running result without replacing the full entry."""
     with _lock:
@@ -150,7 +157,7 @@ def rank_completed_results(results: list[dict], ranking_metric: str) -> None:
     """Sort completed results by ranking_metric and assign r["rank"] in place."""
     def _score(r):
         if ranking_metric == "average":
-            vals = [r.get(k) for k in ["mu_fidelity", "sensitivity", "complexity"] if r.get(k) is not None]
+            vals = [r.get(k) for k in ["mu_fidelity", "forecast_fidelity", "sensitivity", "complexity"] if r.get(k) is not None]
             return sum(vals) / len(vals) if vals else 0
         return r.get(ranking_metric, 0) or 0
 

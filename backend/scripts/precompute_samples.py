@@ -99,11 +99,14 @@ def _result_to_cache_entry(r) -> dict:
         "display_name": r.display_name,
         "status": r.status,
         "mu_fidelity": r.mu_fidelity,
+        "forecast_fidelity": r.forecast_fidelity,
         "abpc": r.abpc,
         "sensitivity": r.sensitivity,
         "complexity": r.complexity,
         "error_message": r.error_message,
         "token_attributions": [t.model_dump() for t in r.token_attributions] if r.token_attributions else None,
+        "forecast_wave_intervals": [g.model_dump() for g in r.forecast_wave_intervals] if r.forecast_wave_intervals else None,
+        "ig_completeness": r.ig_completeness.model_dump() if r.ig_completeness else None,
         "hpo_params": r.hpo_params,
         "hpo_seconds": r.hpo_seconds,
     }
@@ -139,6 +142,14 @@ def precompute(tasks: list[str], force: bool = False, shard: tuple[int, int] = (
 
             for model_info in handler.get_models():
                 model_name = model_info["name"]
+                if task == "timeseries":
+                    from backend.models.ecg_diagnosis import DIAGNOSIS_MODELS
+
+                    if model_name in DIAGNOSIS_MODELS:
+                        continue
+                model_datasets = getattr(handler, "get_model_datasets", lambda name: None)(model_name)
+                if model_datasets is not None and sample_name not in model_datasets:
+                    continue
                 combo_idx += 1
                 if combo_idx % shard[1] != shard[0]:
                     continue
@@ -153,7 +164,10 @@ def precompute(tasks: list[str], force: bool = False, shard: tuple[int, int] = (
 
                 # Fingerprint the actual weights so the entry self-invalidates if the
                 # model changes later (retrained / re-architected / re-initialized).
-                model_fp = model_fingerprint(handler.load_model(model_name))
+                if task == "timeseries":
+                    model_fp = model_fingerprint(handler.load_model(model_name, dataset=sample_name))
+                else:
+                    model_fp = model_fingerprint(handler.load_model(model_name))
 
                 existing = manifest.get(task, {}).get(file_hash, {}).get(model_name)
                 if existing and not force:
@@ -175,7 +189,7 @@ def precompute(tasks: list[str], force: bool = False, shard: tuple[int, int] = (
                     store_uploaded_data(job_id, data, task)
                     create_job(job_id, task, model_name, explainer_names, "average")
                     run_explanation_pipeline(job_id, task, model_name, explainer_names, "average",
-                                             {"use_hpo": use_hpo})
+                                             {"use_hpo": use_hpo, "data_name": sample_name})
                     elapsed = time.time() - t0
 
                     job = get_job(job_id)
@@ -195,6 +209,7 @@ def precompute(tasks: list[str], force: bool = False, shard: tuple[int, int] = (
                         "model_fp": model_fp,
                         "hpo": use_hpo,
                         "predictions": [p.model_dump() for p in job.predictions] if job.predictions else None,
+                        "forecast": job.forecast.model_dump() if job.forecast else None,
                         "results": [_result_to_cache_entry(r) for r in job.results],
                     })
                     if use_hpo:

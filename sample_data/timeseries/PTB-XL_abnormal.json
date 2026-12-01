@@ -1,0 +1,337 @@
+{
+  "ecg_id": 180,
+  "reference": 1,
+  "segments": [
+    {
+      "wave": "Other",
+      "start": 0,
+      "end": 23,
+      "beat": -1
+    },
+    {
+      "wave": "P",
+      "start": 23,
+      "end": 28,
+      "beat": 0
+    },
+    {
+      "wave": "PR",
+      "start": 28,
+      "end": 29,
+      "beat": 0
+    },
+    {
+      "wave": "QRS",
+      "start": 29,
+      "end": 54,
+      "beat": 0
+    },
+    {
+      "wave": "ST",
+      "start": 54,
+      "end": 67,
+      "beat": 0
+    },
+    {
+      "wave": "T",
+      "start": 67,
+      "end": 85,
+      "beat": 0
+    },
+    {
+      "wave": "P",
+      "start": 85,
+      "end": 98,
+      "beat": 1
+    },
+    {
+      "wave": "QRS",
+      "start": 98,
+      "end": 119,
+      "beat": 1
+    },
+    {
+      "wave": "ST",
+      "start": 119,
+      "end": 131,
+      "beat": 1
+    },
+    {
+      "wave": "T",
+      "start": 131,
+      "end": 150,
+      "beat": 1
+    },
+    {
+      "wave": "Other",
+      "start": 150,
+      "end": 158,
+      "beat": 1
+    },
+    {
+      "wave": "QRS",
+      "start": 158,
+      "end": 189,
+      "beat": 2
+    },
+    {
+      "wave": "ST",
+      "start": 189,
+      "end": 197,
+      "beat": 2
+    },
+    {
+      "wave": "T",
+      "start": 197,
+      "end": 208,
+      "beat": 2
+    },
+    {
+      "wave": "TP",
+      "start": 208,
+      "end": 222,
+      "beat": 2
+    },
+    {
+      "wave": "P",
+      "start": 222,
+      "end": 231,
+      "beat": 3
+    },
+    {
+      "wave": "PR",
+      "start": 231,
+      "end": 288,
+      "beat": 3
+    },
+    {
+      "wave": "QRS",
+      "start": 288,
+      "end": 319,
+      "beat": 4
+    },
+    {
+      "wave": "ST",
+      "start": 319,
+      "end": 325,
+      "beat": 4
+    },
+    {
+      "wave": "T",
+      "start": 325,
+      "end": 341,
+      "beat": 4
+    },
+    {
+      "wave": "TP",
+      "start": 341,
+      "end": 347,
+      "beat": 4
+    },
+    {
+      "wave": "P",
+      "start": 347,
+      "end": 361,
+      "beat": 5
+    },
+    {
+      "wave": "Other",
+      "start": 361,
+      "end": 411,
+      "beat": 5
+    },
+    {
+      "wave": "P",
+      "start": 411,
+      "end": 424,
+      "beat": 6
+    },
+    {
+      "wave": "Other",
+      "start": 424,
+      "end": 477,
+      "beat": 6
+    },
+    {
+      "wave": "P",
+      "start": 477,
+      "end": 493,
+      "beat": 7
+    },
+    {
+      "wave": "PR",
+      "start": 493,
+      "end": 499,
+      "beat": 7
+    },
+    {
+      "wave": "QRS",
+      "start": 499,
+      "end": 510,
+      "beat": 7
+    },
+    {
+      "wave": "ST",
+      "start": 510,
+      "end": 521,
+      "beat": 7
+    },
+    {
+      "wave": "T",
+      "start": 521,
+      "end": 540,
+      "beat": 7
+    },
+    {
+      "wave": "P",
+      "start": 540,
+      "end": 548,
+      "beat": 8
+    },
+    {
+      "wave": "PR",
+      "start": 548,
+      "end": 550,
+      "beat": 8
+    },
+    {
+      "wave": "QRS",
+      "start": 550,
+      "end": 575,
+      "beat": 8
+    },
+    {
+      "wave": "ST",
+      "start": 575,
+      "end": 585,
+      "beat": 8
+    },
+    {
+      "wave": "T",
+      "start": 585,
+      "end": 605,
+      "beat": 8
+    },
+    {
+      "wave": "TP",
+      "start": 605,
+      "end": 606,
+      "beat": 8
+    },
+    {
+      "wave": "P",
+      "start": 606,
+      "end": 619,
+      "beat": 9
+    },
+    {
+      "wave": "Other",
+      "start": 619,
+      "end": 671,
+      "beat": 9
+    },
+    {
+      "wave": "P",
+      "start": 671,
+      "end": 686,
+      "beat": 10
+    },
+    {
+      "wave": "Other",
+      "start": 686,
+      "end": 735,
+      "beat": 10
+    },
+    {
+      "wave": "P",
+      "start": 735,
+      "end": 743,
+      "beat": 11
+    },
+    {
+      "wave": "PR",
+      "start": 743,
+      "end": 807,
+      "beat": 11
+    },
+    {
+      "wave": "QRS",
+      "start": 807,
+      "end": 833,
+      "beat": 12
+    },
+    {
+      "wave": "ST",
+      "start": 833,
+      "end": 847,
+      "beat": 12
+    },
+    {
+      "wave": "T",
+      "start": 847,
+      "end": 860,
+      "beat": 12
+    },
+    {
+      "wave": "Other",
+      "start": 860,
+      "end": 871,
+      "beat": 12
+    },
+    {
+      "wave": "QRS",
+      "start": 871,
+      "end": 897,
+      "beat": 13
+    },
+    {
+      "wave": "ST",
+      "start": 897,
+      "end": 908,
+      "beat": 13
+    },
+    {
+      "wave": "T",
+      "start": 908,
+      "end": 924,
+      "beat": 13
+    },
+    {
+      "wave": "TP",
+      "start": 924,
+      "end": 929,
+      "beat": 13
+    },
+    {
+      "wave": "P",
+      "start": 929,
+      "end": 943,
+      "beat": 14
+    },
+    {
+      "wave": "Other",
+      "start": 943,
+      "end": 1000,
+      "beat": -1
+    }
+  ],
+  "r_peaks": [
+    47,
+    112,
+    177,
+    242,
+    307,
+    371,
+    436,
+    502,
+    567,
+    630,
+    695,
+    760,
+    826,
+    889,
+    953
+  ],
+  "view_start": 352,
+  "view_end": 652
+}

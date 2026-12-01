@@ -29,6 +29,68 @@ class TokenAttribution(BaseModel):
     score: float
 
 
+class ECGWaveAttribution(BaseModel):
+    groups: dict[str, float]
+    segment_scores: list[float]
+    residual: Optional[float] = None
+    mask_samples: Optional[int] = None
+    occlusion_drop: Optional[float] = None
+    random_drop: Optional[float] = None
+    occlusion_gain: Optional[float] = None
+
+
+class ECGWaveSegment(BaseModel):
+    wave: str
+    start: int
+    end: int
+    beat: int
+
+
+class ECGRhythmCheck(BaseModel):
+    bpm: int
+    probabilities: list[float]
+
+
+class HeartRateInfo(BaseModel):
+    ecg_id: int
+    bpm: Optional[float] = None
+    reference: str
+    predicted: str
+    probabilities: dict[str, float]
+    sampling_rate: int
+    input_leads: Optional[list[str]] = None
+    signal: list[float]
+    r_peaks: list[int]
+    segments: list[ECGWaveSegment]
+    view_start: int
+    view_end: int
+    score: float
+    reference_score: float
+    rhythm_check: list[ECGRhythmCheck]
+
+
+class ECGForecastInterval(BaseModel):
+    wave: str
+    occurrence: int
+    start: int
+    end: int
+    score: float
+
+
+class IGCompleteness(BaseModel):
+    prediction_delta: float
+    attribution_sum: float
+    absolute_error: float
+    tolerance: float
+    passed: bool
+    steps: int
+
+
+class XAIMetricValue(BaseModel):
+    raw: Optional[float] = None
+    score: Optional[float] = None
+
+
 class ExplainerResult(BaseModel):
     explainer_name: str
     display_name: str
@@ -36,6 +98,7 @@ class ExplainerResult(BaseModel):
     rank: Optional[int] = None
     visualization_url: Optional[str] = None
     mu_fidelity: Optional[float] = None
+    forecast_fidelity: Optional[float] = None
     abpc: Optional[float] = None
     sensitivity: Optional[float] = None
     complexity: Optional[float] = None
@@ -43,6 +106,10 @@ class ExplainerResult(BaseModel):
     error_message: Optional[str] = None
     token_attributions: Optional[list[TokenAttribution]] = None
     current_step: Optional[str] = None
+    wave_attribution: Optional[ECGWaveAttribution] = None
+    xai_metrics: Optional[dict[str, XAIMetricValue]] = None
+    forecast_wave_intervals: Optional[list[ECGForecastInterval]] = None
+    ig_completeness: Optional[IGCompleteness] = None
     # Set when the result was produced with HPO-tuned hyperparameters
     hpo_params: Optional[dict] = None
     hpo_seconds: Optional[float] = None
@@ -85,6 +152,7 @@ class ForecastInfo(BaseModel):
     # window 0" (chart shows the whole chain, so a window can be picked) from "window 0
     # was chosen" (chart shows that window alone).
     window_selected: bool = False
+    explained_step: int = 0
 
 
 class JobStatus(BaseModel):
@@ -96,6 +164,7 @@ class JobStatus(BaseModel):
     ranking_metric: str = "mu_fidelity"
     predictions: Optional[list[PredictionItem]] = None
     forecast: Optional[ForecastInfo] = None
+    heart_rate: Optional[HeartRateInfo] = None
     original_data_url: Optional[str] = None
     results: list[ExplainerResult] = []
     error_message: Optional[str] = None

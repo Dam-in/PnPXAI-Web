@@ -1,0 +1,412 @@
+{
+  "ecg_id": 5126,
+  "reference": 0,
+  "segments": [
+    {
+      "wave": "Other",
+      "start": 0,
+      "end": 31,
+      "beat": -1
+    },
+    {
+      "wave": "P",
+      "start": 31,
+      "end": 42,
+      "beat": 0
+    },
+    {
+      "wave": "PR",
+      "start": 42,
+      "end": 45,
+      "beat": 0
+    },
+    {
+      "wave": "QRS",
+      "start": 45,
+      "end": 55,
+      "beat": 0
+    },
+    {
+      "wave": "ST",
+      "start": 55,
+      "end": 65,
+      "beat": 0
+    },
+    {
+      "wave": "T",
+      "start": 65,
+      "end": 79,
+      "beat": 0
+    },
+    {
+      "wave": "TP",
+      "start": 79,
+      "end": 106,
+      "beat": 0
+    },
+    {
+      "wave": "P",
+      "start": 106,
+      "end": 117,
+      "beat": 1
+    },
+    {
+      "wave": "PR",
+      "start": 117,
+      "end": 119,
+      "beat": 1
+    },
+    {
+      "wave": "QRS",
+      "start": 119,
+      "end": 130,
+      "beat": 1
+    },
+    {
+      "wave": "ST",
+      "start": 130,
+      "end": 141,
+      "beat": 1
+    },
+    {
+      "wave": "T",
+      "start": 141,
+      "end": 155,
+      "beat": 1
+    },
+    {
+      "wave": "TP",
+      "start": 155,
+      "end": 191,
+      "beat": 1
+    },
+    {
+      "wave": "P",
+      "start": 191,
+      "end": 202,
+      "beat": 2
+    },
+    {
+      "wave": "PR",
+      "start": 202,
+      "end": 204,
+      "beat": 2
+    },
+    {
+      "wave": "QRS",
+      "start": 204,
+      "end": 215,
+      "beat": 2
+    },
+    {
+      "wave": "ST",
+      "start": 215,
+      "end": 225,
+      "beat": 2
+    },
+    {
+      "wave": "T",
+      "start": 225,
+      "end": 240,
+      "beat": 2
+    },
+    {
+      "wave": "Other",
+      "start": 240,
+      "end": 294,
+      "beat": 2
+    },
+    {
+      "wave": "QRS",
+      "start": 294,
+      "end": 314,
+      "beat": 3
+    },
+    {
+      "wave": "ST",
+      "start": 314,
+      "end": 324,
+      "beat": 3
+    },
+    {
+      "wave": "T",
+      "start": 324,
+      "end": 339,
+      "beat": 3
+    },
+    {
+      "wave": "TP",
+      "start": 339,
+      "end": 377,
+      "beat": 3
+    },
+    {
+      "wave": "P",
+      "start": 377,
+      "end": 389,
+      "beat": 4
+    },
+    {
+      "wave": "PR",
+      "start": 389,
+      "end": 391,
+      "beat": 4
+    },
+    {
+      "wave": "QRS",
+      "start": 391,
+      "end": 402,
+      "beat": 4
+    },
+    {
+      "wave": "ST",
+      "start": 402,
+      "end": 413,
+      "beat": 4
+    },
+    {
+      "wave": "T",
+      "start": 413,
+      "end": 428,
+      "beat": 4
+    },
+    {
+      "wave": "Other",
+      "start": 428,
+      "end": 468,
+      "beat": 4
+    },
+    {
+      "wave": "QRS",
+      "start": 468,
+      "end": 488,
+      "beat": 5
+    },
+    {
+      "wave": "ST",
+      "start": 488,
+      "end": 498,
+      "beat": 5
+    },
+    {
+      "wave": "T",
+      "start": 498,
+      "end": 512,
+      "beat": 5
+    },
+    {
+      "wave": "TP",
+      "start": 512,
+      "end": 544,
+      "beat": 5
+    },
+    {
+      "wave": "P",
+      "start": 544,
+      "end": 556,
+      "beat": 6
+    },
+    {
+      "wave": "PR",
+      "start": 556,
+      "end": 558,
+      "beat": 6
+    },
+    {
+      "wave": "QRS",
+      "start": 558,
+      "end": 570,
+      "beat": 6
+    },
+    {
+      "wave": "ST",
+      "start": 570,
+      "end": 581,
+      "beat": 6
+    },
+    {
+      "wave": "T",
+      "start": 581,
+      "end": 595,
+      "beat": 6
+    },
+    {
+      "wave": "TP",
+      "start": 595,
+      "end": 628,
+      "beat": 6
+    },
+    {
+      "wave": "P",
+      "start": 628,
+      "end": 638,
+      "beat": 7
+    },
+    {
+      "wave": "PR",
+      "start": 638,
+      "end": 640,
+      "beat": 7
+    },
+    {
+      "wave": "QRS",
+      "start": 640,
+      "end": 651,
+      "beat": 7
+    },
+    {
+      "wave": "ST",
+      "start": 651,
+      "end": 660,
+      "beat": 7
+    },
+    {
+      "wave": "T",
+      "start": 660,
+      "end": 675,
+      "beat": 7
+    },
+    {
+      "wave": "TP",
+      "start": 675,
+      "end": 706,
+      "beat": 7
+    },
+    {
+      "wave": "P",
+      "start": 706,
+      "end": 718,
+      "beat": 8
+    },
+    {
+      "wave": "PR",
+      "start": 718,
+      "end": 721,
+      "beat": 8
+    },
+    {
+      "wave": "QRS",
+      "start": 721,
+      "end": 732,
+      "beat": 8
+    },
+    {
+      "wave": "ST",
+      "start": 732,
+      "end": 743,
+      "beat": 8
+    },
+    {
+      "wave": "T",
+      "start": 743,
+      "end": 757,
+      "beat": 8
+    },
+    {
+      "wave": "Other",
+      "start": 757,
+      "end": 792,
+      "beat": 8
+    },
+    {
+      "wave": "QRS",
+      "start": 792,
+      "end": 812,
+      "beat": 9
+    },
+    {
+      "wave": "ST",
+      "start": 812,
+      "end": 822,
+      "beat": 9
+    },
+    {
+      "wave": "T",
+      "start": 822,
+      "end": 837,
+      "beat": 9
+    },
+    {
+      "wave": "TP",
+      "start": 837,
+      "end": 869,
+      "beat": 9
+    },
+    {
+      "wave": "P",
+      "start": 869,
+      "end": 880,
+      "beat": 10
+    },
+    {
+      "wave": "PR",
+      "start": 880,
+      "end": 883,
+      "beat": 10
+    },
+    {
+      "wave": "QRS",
+      "start": 883,
+      "end": 893,
+      "beat": 10
+    },
+    {
+      "wave": "ST",
+      "start": 893,
+      "end": 903,
+      "beat": 10
+    },
+    {
+      "wave": "T",
+      "start": 903,
+      "end": 918,
+      "beat": 10
+    },
+    {
+      "wave": "TP",
+      "start": 918,
+      "end": 953,
+      "beat": 10
+    },
+    {
+      "wave": "P",
+      "start": 953,
+      "end": 964,
+      "beat": 11
+    },
+    {
+      "wave": "PR",
+      "start": 964,
+      "end": 967,
+      "beat": 11
+    },
+    {
+      "wave": "QRS",
+      "start": 967,
+      "end": 978,
+      "beat": 11
+    },
+    {
+      "wave": "Other",
+      "start": 978,
+      "end": 1000,
+      "beat": -1
+    }
+  ],
+  "r_peaks": [
+    50,
+    124,
+    209,
+    308,
+    396,
+    482,
+    564,
+    645,
+    726,
+    806,
+    887,
+    971
+  ],
+  "view_start": 414,
+  "view_end": 714
+}

@@ -7,6 +7,8 @@ import torch
 
 from backend.core import uploaded_models
 from backend.core.model_paths import local_file
+from backend.models.moment_ecg import MomentECGWrapper
+from backend.models.ecg_diagnosis import DIAGNOSIS_MODELS, UNIVARIATE_MODEL_NAME, ECGDiagnosis
 from backend.renderers.timeseries_renderer import render_timeseries_attribution
 from backend.tasks.base import TaskHandler
 
@@ -248,38 +250,17 @@ class TimesNetWrapper(torch.nn.Module):
         return self._model(x_enc)
 
 
-# One entry per architecture, not per checkpoint: the picker shows "iTransformer" once,
-# and `checkpoints` maps each sample dataset to the weights trained on it, so choosing
-# the data chooses the model. Backend-only — the frontend receives an already-filtered
-# dataset list and never learns which file backs which. A model with no `checkpoints`
-# is dataset-agnostic and every sample is offered.
 _TS_MODELS = {
-    "itransformer": {
-        "display_name": "iTransformer",
-        "architecture": "",
-        "description": "Long-term forecaster. Embeds each variate over the time axis, so "
-                       "it runs on any channel count; the input/forecast window is read "
-                       "from the checkpoint trained on the selected dataset.",
-        "wrapper": ITransformerWrapper,
+    "moment": {
+        "display_name": "MOMENT",
+        "description": "ECG waveform forecasting with MOMENT-1-small and PTB-XL heads.",
+        "wrapper": MomentECGWrapper,
         "checkpoints": {
-            "ETTh1.csv": "iTransformer_etth1.pth",
-            "illness.csv": "iTransformer_illness.pth",
-        },
-    },
-    "timesnet": {
-        "display_name": "TimesNet",
-        "architecture": "",
-        "description": "FFT-guided forecaster that reshapes each dominant period into a "
-                       "2D map and convolves over it. Trained per-dataset, so the checkpoint "
-                       "fixes the channel count along with the input/forecast window.",
-        "wrapper": TimesNetWrapper,
-        "checkpoints": {
-            "ETTh1.csv": "timesnet_etth1.pth",
-            "illness.csv": "timesnet_illness.pth",
+            "PTB-XL_univariate.csv": "moment_ptbxl_univariate.pt",
+            "PTB-XL_multivariate.csv": "moment_ptbxl_multivariate.pt",
         },
     },
 }
-
 
 def _parse_time_column(time_series: pd.Series) -> list[str]:
     """Parse TIME column (e.g. '10hh45mm') into 'Day1 10:45' format labels."""
@@ -388,15 +369,23 @@ class TimeSeriesTaskHandler(TaskHandler):
 
     def get_model_datasets(self, model_name: str) -> Optional[list[str]]:
         """Sample files this model has checkpoints for, or None if it isn't tied to any."""
+        if model_name in DIAGNOSIS_MODELS:
+            return list(DIAGNOSIS_MODELS[model_name][2])
         checkpoints = _TS_MODELS.get(model_name, {}).get("checkpoints")
         return list(checkpoints) if checkpoints else None
 
     def get_models(self) -> list[dict]:
-        return [
+        return [{
+            "name": UNIVARIATE_MODEL_NAME,
+            "display_name": "PTB-XL · Normal / Abnormal",
+            "architecture": "",
+            "description": "Classifies a 10-second Lead II ECG as normal or abnormal.",
+            "task": "timeseries",
+        }] + [
             {"name": name, "display_name": info["display_name"],
              "architecture": info.get("architecture", ""), "description": info["description"],
              "task": "timeseries"}
-            for name, info in _TS_MODELS.items()
+            for name, info in _TS_MODELS.items() if name != "moment"
         ]
 
     # pnpxai recommends these for TS models but the pipeline can't run them here (CAM
@@ -404,21 +393,38 @@ class TimeSeriesTaskHandler(TaskHandler):
     _UNSUPPORTED = {"GradCam", "GuidedGradCam", "RAP", "Lime", "KernelShap"}
 
     def get_explainers(self, model_name: str) -> list[dict]:
+        if model_name in DIAGNOSIS_MODELS:
+            from backend.core.heart_rate_explanation import METHODS
+            return [{"name": name, "display_name": label} for name, label in METHODS.items()]
         # Detection-driven, minus known-incompatible methods, so the list == what actually runs.
         from backend.core.explainer_catalog import detect_explainers
         model = self.load_model(model_name)
-        return detect_explainers(model, self.get_modality(),
-                                 cache_key=f"timeseries:{model_name}",
-                                 exclude=self._UNSUPPORTED)
+        explainers = detect_explainers(
+            model, self.get_modality(),
+            cache_key=f"timeseries:{model_name}",
+            exclude=self._UNSUPPORTED,
+        )
+        if model_name == "moment":
+            compatible = {"Gradient", "GradientXInput", "IntegratedGradients", "SmoothGrad", "VarGrad"}
+            explainers = [entry for entry in explainers if entry["name"] in compatible]
+        return explainers
 
     def load_model(self, model_name: str, num_input_channels: int = 1,
                    dataset: Optional[str] = None) -> torch.nn.Module:
+        if model_name in DIAGNOSIS_MODELS:
+            from backend.core.device import to_device
+            path = local_file("timeseries", DIAGNOSIS_MODELS[model_name][0])
+            if str(path) not in _loaded_models:
+                _loaded_models[str(path)] = ECGDiagnosis.from_checkpoint(path)
+            return to_device(_loaded_models[str(path)])
         if model_name in _TS_MODELS:
             checkpoints = _TS_MODELS[model_name]["checkpoints"]
-            # The chosen dataset selects the weights trained on it. Explainer detection
-            # runs before any data is picked and only probes the architecture, which every
-            # checkpoint shares, so an unknown dataset can answer with any of them.
-            filename = checkpoints.get(dataset) or next(iter(checkpoints.values()))
+            # Explainer detection has no sample yet and uses the univariate head.
+            # Callers with ECG data can select the head by sample or channel count.
+            if dataset is not None and dataset not in checkpoints:
+                raise ValueError(f"Unknown MOMENT ECG sample: {dataset}")
+            default_sample = "PTB-XL_multivariate.csv" if num_input_channels == 12 else "PTB-XL_univariate.csv"
+            filename = checkpoints[dataset or default_sample]
             ckpt_path = local_file("timeseries", filename)
             wrapper_cls = _TS_MODELS[model_name]["wrapper"]
         elif uploaded_models.is_upload(model_name):
@@ -433,7 +439,7 @@ class TimeSeriesTaskHandler(TaskHandler):
                 f"checkpoint."
             )
         # Key on the checkpoint, not the model name — one name now spans several files.
-        cache_key = f"{ckpt_path}_{num_input_channels}"
+        cache_key = str(ckpt_path) if model_name in _TS_MODELS else f"{ckpt_path}_{num_input_channels}"
         from backend.core.device import to_device
         if cache_key not in _loaded_models:
             model = wrapper_cls(ckpt_path=ckpt_path)
