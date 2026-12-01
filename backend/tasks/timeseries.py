@@ -394,7 +394,7 @@ class TimeSeriesTaskHandler(TaskHandler):
 
     def get_explainers(self, model_name: str) -> list[dict]:
         if model_name in DIAGNOSIS_MODELS:
-            from backend.core.heart_rate_explanation import METHODS
+            from backend.core.ecg_explainers import METHODS
             return [{"name": name, "display_name": label} for name, label in METHODS.items()]
         # Detection-driven, minus known-incompatible methods, so the list == what actually runs.
         from backend.core.explainer_catalog import detect_explainers

@@ -2,21 +2,33 @@
 
 import json
 from pathlib import Path
+from threading import Lock
 
 import torch
 
 from backend.core.forecast_ig import smoothed_ecg
 from backend.core.ecg_xai_metrics import ECGXAIMetrics
-from backend.core.heart_rate_explanation import METHODS, point_attribution
+from backend.core.ecg_explainers import ECGExplainer, METHODS
 from backend.core.job_manager import (
     VISUALIZATION_DIR, is_cancel_requested, settle_cancelled_job, update_job_heart_rate, update_job_result,
 )
 from backend.models.ecg_diagnosis import CLASSES, DIAGNOSIS_MODELS
 
 WAVES = ("P", "PR", "QRS", "ST", "T", "TP")
+# PnPXAI LRP/RAP run PyTorch FX tracing, which temporarily intercepts module calls
+# process-wide. Keep other ECG model calls outside those traces.
+_ECG_EXECUTION_LOCK = Lock()
 
 
 def run_ecg_diagnosis_explanation(job_id, model, data, model_name, sample_name, explainer_names):
+    with _ECG_EXECUTION_LOCK:
+        if is_cancel_requested(job_id):
+            settle_cancelled_job(job_id)
+            return
+        _explain_ecg(job_id, model, data, model_name, sample_name, explainer_names)
+
+
+def _explain_ecg(job_id, model, data, model_name, sample_name, explainer_names):
     _, leads, samples = DIAGNOSIS_MODELS[model_name]
     if sample_name not in samples:
         raise ValueError("Choose a built-in ECG diagnosis sample.")
@@ -57,8 +69,10 @@ def run_ecg_diagnosis_explanation(job_id, model, data, model_name, sample_name, 
         result = {"explainer_name": method, "display_name": METHODS.get(method, method)}
         update_job_result(job_id, {**result, "status": "running"})
         try:
+            explainer = ECGExplainer(method, model, signal, check_cancelled)
+
             def explain(inputs):
-                return point_attribution(method, model, inputs, smoothed_ecg(inputs), target=1, noise_seed=42)
+                return explainer.attribute(inputs, smoothed_ecg(inputs))
 
             values = explain(signal).reshape(len(leads), -1)
             signed = values.sum(dim=0)
