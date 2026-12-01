@@ -3,7 +3,7 @@
 <img width="563" height="163" alt="image" src="https://github.com/user-attachments/assets/e07ecafa-5d7d-4827-ba5b-fc015625f3f7" />
 
 
-An interactive **Explainable AI (XAI)** demo platform supporting **Image Classification**, **Text Classification**, and **Time-Series Forecasting**.
+An interactive **Explainable AI (XAI)** demo platform supporting **Image Classification**, **Text Classification**, and **Time-Series ECG Classification**.
 
 The platform enables users to upload data, select pre-trained models and XAI explainers, visualize attribution maps, and compare explanation quality using multiple evaluation metrics.
 
@@ -26,31 +26,89 @@ All three are torchvision ImageNet-pretrained models.
 Fine-tuned locally on ToxiGen (ACL 2022) with `backend/scripts/train_toxigen.py`. The
 three classes are the paper's own harm bands (<3, =3, >3 on the 1–5 annotator scale).
 
-### Time-Series Forecasting
-- iTransformer
-- TimesNet
+### Time-Series ECG Classification
 
-Each model has one checkpoint per sample dataset (ETTh1, illness); choosing the dataset
-selects the checkpoint trained on it. iTransformer runs on any channel count, while a
-TimesNet checkpoint only runs on the channel count it was trained with.
+Select **MOMENT** in the Time series demo to run the Lead II ECG classifier,
+implemented as a 1D residual CNN. It takes ten seconds at 100 Hz (1,000 input values) and explains the
+abnormal-versus-normal logit margin. The two bundled examples are correctly
+classified records from the held-out test fold. The results show the five
+strongest delineated intervals and per-waveform sums across the full record.
+The sample waveforms are from PTB-XL and are distributed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+Labels use the PTB-XL diagnostic superclasses. Normal requires NORM alone.
+Abnormal requires a diagnostic superclass other than NORM. Records with mixed
+normal/abnormal or missing diagnostic labels are excluded. Train on folds 1–8,
+select and probability-calibrate on fold 9, and evaluate on fold 10.
+
+Install the training dependencies `wfdb` and `neurokit2`, then run from the
+repository root with the [PTB-XL 1.0.3](https://physionet.org/content/ptb-xl/1.0.3/)
+waveforms and official `scp_statements.csv`:
+
+```bash
+python -m backend.scripts.train_ecg_diagnosis \
+  --data-root /path/to/ptb-xl-1.0.3 \
+  --statements /path/to/scp_statements.csv --epochs 22
+python -m backend.scripts.train_ecg_diagnosis \
+  --data-root /path/to/ptb-xl-1.0.3 \
+  --statements /path/to/scp_statements.csv --epochs 28 --seed 71 \
+  --ensemble-with models/timeseries/ptbxl_diagnosis.pt
+```
+
+For the single-lead demo, train with the separate Lead II checkpoint and
+write its dashboard metrics:
+
+```bash
+python -m backend.scripts.train_ecg_diagnosis \
+  --data-root /path/to/ptb-xl-1.0.3 \
+  --statements /path/to/scp_statements.csv --univariate --epochs 24 \
+  --dashboard-metrics frontend/src/data/ecg-diagnosis-lead-ii-metrics.json
+```
+
+The respective checkpoint files in the configured `timeseries/` model folder
+are `ptbxl_diagnosis.pt` (12-lead) and `ptbxl_diagnosis_lead_ii.pt` (Lead II).
+The two models use separate sample files and waveform annotations. Only the
+Lead II model appears in the demo's model picker.
+
+#### ECG explanation evaluation
+
+The ECG classifier evaluates each explainer at lead-by-time sample resolution.
+Perturbations replace masked samples with a 250 ms moving-average reference.
+The deletion and subset tests measure changes in the abnormal class probability.
+The score cards display normalized XAI scores, with the top explainer’s
+scores shown under Output. Test-set classifier metrics are saved separately.
+
+| Property | Raw metric | Display score |
+| --- | --- | --- |
+| Robustness | Max-Sensitivity, the maximum relative L2 change over 8 perturbations with uniform noise bounded by 2% of each lead's standard deviation | `1 / (1 + sensitivity)` |
+| Faithfulness | AbPC, the signed trapezoidal area of LeRF probability minus MoRF probability over 20 removal steps, ranked by signed attribution | `(AbPC + 1) / 2` |
+| Compactness | Shannon entropy in nats over normalized absolute attribution values across all N samples | `1 - entropy / ln(N)` |
+| Correctness | MuFidelity, Spearman correlation of signed attribution sums with probability drops over 150 random subsets masking 20% of features | `(MuFidelity + 1) / 2` |
+
+Undefined values are stored as null and shown as n/a. Ranking uses the
+weighted mean of the selected scores, with equal weights by default. An
+unavailable score counts as zero, and explainers with no available selected
+score remain unranked. Both values appear
+in each result's `xai_metrics` and in `xai_metrics.json` in the job output
+directory for the job's retention period.
 
 ### Custom Models
-Besides the presets, every task accepts a HuggingFace model ID or an uploaded weights
-file (up to 500MB, kept for 6 hours). The explainer list is then detected for that model.
+The image UI supports custom models. The REST API also provides model validation
+and weight upload endpoints. The compatible explainers depend on the model.
 
 ---
 
 ## XAI Explainers
 
-The available explainers are automatically determined for each model using **PnPXAI's architecture detection**, ensuring that only compatible explainers are presented.
+Image and text use **PnPXAI architecture detection** to determine available
+explainers. The ECG classifier exposes the five methods in the gradient family.
 
 | Task | Model | Explainers |
 |---|---|---|
 | Image | ResNet-50, VGG-16 | 11 — Gradient, Gradient×Input, SmoothGrad, VarGrad, IntegratedGradients, GradCAM, GuidedGradCAM, LRP (Uniform Epsilon), RAP, LIME, KernelSHAP |
 | Image | DenseNet-121 | 9 — the above minus LRP and RAP |
 | Text | BERT (ToxiGen) | 8 — gradient family + LRP (Uniform Epsilon) + LIME + KernelSHAP |
-| Time-Series | iTransformer | 8 — gradient family + AttentionRollout + TransformerAttribution + LRP (Uniform Epsilon) |
-| Time-Series | TimesNet | 9 — gradient family + LRP ×4 (Uniform Epsilon, Epsilon+, Epsilon-γ-box, α2β1) |
+| Time-Series | Lead II ECG classifier | 5 — gradient family |
 
 "Gradient family" = Gradient, Gradient×Input, SmoothGrad, VarGrad, IntegratedGradients.
 
@@ -60,27 +118,20 @@ every sample × model × explainer combination:
 
 - **Concatenating architectures break zennit's LRP** — DenseNet's dense blocks hit
   `size of tensor a (32) must match tensor b (96)`.
-- **RAP** has no rule for `adaptive_avg_pool2d` (DenseNet) and fails on time-series.
-- **CAM** assumes 2D spatial feature maps, so it is excluded for time-series.
-- **LIME / KernelSHAP** fail on time-series inputs.
+- **RAP** has no rule for `adaptive_avg_pool2d` (DenseNet).
 - **Image shows one LRP variant only** — PnPXAI also recommends Epsilon+, Epsilon-γ-box
   and α2β1, but only Uniform Epsilon is exposed for image models.
 
 Text uses the detected list as-is, with nothing filtered out.
-
-> Note: the time-series models are **forecasters**, not classifiers. The explained output is
-> the next predicted step of the target series (the last CSV column), so the attribution
-> shows which past timesteps drove that prediction.
 
 ### Evaluation Metrics
 | Task | Metrics |
 |---|---|
 | Image | MuFidelity, AbPC, Sensitivity, Complexity |
 | Text | AbPC, Sensitivity, Complexity |
-| Time-Series | Sensitivity, Complexity |
+| Time-Series | Robustness, Faithfulness, Compactness, Correctness |
 
-- MuFidelity and AbPC are classification-only, so they are skipped for forecasters.
-- Results ranked by selected metric or average score
+Results are ranked by the weighted average of the enabled metrics.
 
 ### Hyperparameter Optimization (HPO)
 - Image and text only: optionally tune each explainer's hyperparameters and attribution
@@ -92,19 +143,19 @@ Text uses the detected list as-is, with nothing filtered out.
 ### Visualization
 - **Image**: Attribution heatmaps with side-by-side comparison
 - **Text**: Token-level attribution highlighting + bar chart
-- **Time-Series**: White→red background attribution (magnitude) + signal overlay
-  - Input & forecast chart (context window + predicted horizon, chained back-test windows)
-  - Multi-variate support (top variables ranked by importance)
-  - Time axis labels from a date/TIME column
-  - Expanded view (5×3 grid) + ZIP bundle download (Excel + per-variable PNGs)
+- **Time-Series**: ECG waveforms with the five highest-attribution intervals highlighted
+  and signed attribution totals by waveform type
+  - Click a graph to zoom in around that point, scroll horizontally to pan, and
+    click again to restore the full recording.
+  - The best explainer appears alongside the input and classification output.
+    Other explainers appear in a separate comparison panel.
 
 ### Data Handling
 - Sample data with dataset info & source links
   - Image: `bird.jpg`, `cat.jpg`, `goldfish.JPEG`
   - Text: five ToxiGen statements, one per annotator harm level (`toxigen_l1` … `toxigen_l5`)
-  - Time-Series: `ETTh1.csv`, `illness.csv`
+  - Time-Series: `ECG sample 1` and `ECG sample 2` (held-out Lead II ECG records)
 - Drag-and-drop upload (images up to 10MB, other data files up to 100MB)
-- Auto-detection of non-series columns (date/TIME → time axis, ID/index columns dropped)
 
 ### Optimizer Page
 - Hyperparameter optimization for XAI explainers
@@ -114,8 +165,8 @@ Text uses the detected list as-is, with nothing filtered out.
 
 - **Frontend**: Next.js 14 + React 18 + TypeScript + Tailwind CSS (Node 20)
 - **Backend**: FastAPI + PyTorch + PnPXAI (Python 3.10, GPU recommended)
-- **Time-Series Models**: iTransformer, TimesNet (checkpoints trained per dataset)
-- **Metrics**: PnPXAI evaluator (MuFidelity, AbPC, Sensitivity, Complexity)
+- **Time-Series Models**: 1D residual ECG classifiers trained on PTB-XL
+- **Metrics**: PnPXAI evaluator for image and text, ECG-specific implementations for time series
 - **HPO**: Optuna (via PnPXAI)
 
 ## Operating Model
@@ -139,28 +190,8 @@ frontend at it with `BACKEND_URL` in `frontend/.env.local` (default `http://loca
 From the repo root:
 
 ```bash
-<<<<<<< HEAD
-<<<<<<< HEAD
 pip install -r backend/requirements.txt
 uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
-=======
-docker run -d -it --name haeun_pnp --ipc=host \
-  --ulimit memlock=-1 --ulimit stack=67108864 \
-  -p 8001:8000 \
-  --device /dev/nvidiactl --device /dev/nvidia-uvm --device /dev/nvidia-uvm-tools \
-  --device /dev/nvidia0 \
-  -v /usr/bin/nvidia-smi:/usr/bin/nvidia-smi:ro \
-  -v /usr/lib/x86_64-linux-gnu/libcuda.so.1:/usr/lib/x86_64-linux-gnu/libcuda.so.1:ro \
-  -v $(pwd):/project \
-  -v /data8/haeun/PnPXAI/models:/project/models \
-  -v /data8/haeun/PnPXAI/sample_data:/project/sample_data \
-  nvcr.io/nvidia/pytorch:23.07-py3
-# NOTE: add every /dev/nvidiaN and libnvidia-*.so / libcuda.so* your host exposes.
->>>>>>> cb33701 (update README.md)
-=======
-pip install -r backend/requirements.txt
-uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
->>>>>>> 1f46732 (update README.md)
 ```
 
 Backend runs at http://localhost:8000. Model weights must be in `models/` first
@@ -185,7 +216,7 @@ identical request instantly instead of recomputing:
 python -m backend.scripts.precompute_samples [task ...] [--force]
 ```
 
-- With no task names it precomputes **image and text only**; pass `timeseries` to include it.
+- The default precomputes **image and text**. ECG classifier explanations are computed on demand.
 - Image and text samples are precomputed **with HPO**, and the measured HPO times are
   written to `backend/precomputed/hpo_timing.json` (used for the HPO time estimate).
 - Split across GPUs with one process per GPU: `CUDA_VISIBLE_DEVICES=2 … --shard 0/2`.
@@ -252,8 +283,7 @@ Model weights are stored in a project directory instead of the `~/.cache` defaul
   models/
     image/resnet50.pth, vgg16.pth, densenet121.pth   (torchvision state_dicts)
     text/toxigen-bert/                               (transformers save_pretrained)
-    timeseries/iTransformer_etth1.pth, iTransformer_illness.pth,
-               timesnet_etth1.pth, timesnet_illness.pth
+    timeseries/ptbxl_diagnosis_lead_ii.pt, ptbxl_diagnosis.pt
   ```
 
 - **Populate**:
@@ -261,11 +291,10 @@ Model weights are stored in a project directory instead of the `~/.cache` defaul
   - Text: `python -m backend.scripts.train_toxigen` — the model is fine-tuned here and
     exists on no hub. (`download_models --only text` fetches `hatexplain-bert`, a retired
     preset kept only as the baseline for `backend/scripts/eval_toxigen.py`.)
-  - Time-Series: trained checkpoints are placed in `models/timeseries/` by hand.
-- **Loading**: handlers load from this directory with `local_files_only=True`
-  (offline-capable). Image models **fall back to torchvision** when absent; the text and
-  time-series presets have no remote fallback and fail with a message naming the
-  missing path.
+  - Time-Series: train the ECG checkpoints using the commands under
+    [Time-Series ECG Classification](#time-series-ecg-classification).
+- **Loading**: missing text or ECG checkpoints produce an error naming the
+  missing path. Image models fall back to torchvision when absent.
 - Weights are git-ignored (`models/.gitignore`); repopulate on a new deployment.
 
 ## Architecture
@@ -332,11 +361,11 @@ Frontend Visualization
 backend/
     api/          REST routes + schemas
     core/         pipeline, explainer detection, HPO, jobs, precompute cache
-    models/       iTransformer / TimesNet implementations
+    models/       model architectures, including the ECG classifiers
     tasks/        per-task handlers (image, text, timeseries)
     renderers/    heatmap / token / time-series rendering
     optimizer/    Optimizer page service
-    scripts/      model download, ToxiGen training, sample precompute
+    scripts/      model download, ToxiGen and ECG training, sample precompute
     tests/
 
 frontend/
@@ -358,5 +387,4 @@ sample_data/
 - Keep `setuptools<81`: newer setuptools removes `pkg_resources`, which breaks the
   librosa → transformers audio import chain.
 - LIME and KernelSHAP are slower (~20-30s) due to the perturbation-based approach.
-- For large time-series (>512 timesteps), sliding window attribution is used automatically.
 - LRP explainers use deep-copied models to prevent state corruption.
