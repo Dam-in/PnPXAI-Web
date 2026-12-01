@@ -27,6 +27,38 @@ export interface TokenAttribution {
   score: number;
 }
 
+export interface ECGWaveAttribution {
+  groups: Record<string, number>;
+  segment_scores: number[];
+  residual: number | null;
+}
+
+export interface HeartRateInfo {
+  ecg_id: number;
+  bpm: number | null;
+  reference: string;
+  predicted: string;
+  probabilities: Record<string, number>;
+  sampling_rate: number;
+  input_leads?: string[] | null;
+  signal: number[];
+  r_peaks: number[];
+  segments: { wave: string; start: number; end: number; beat: number }[];
+  view_start: number;
+  view_end: number;
+  score: number;
+  reference_score: number;
+  rhythm_check: { bpm: number; probabilities: number[] }[];
+}
+
+export interface ECGForecastInterval {
+  wave: string;
+  occurrence: number;
+  start: number;
+  end: number;
+  score: number;
+}
+
 export interface ExplainerResult {
   explainer_name: string;
   display_name: string;
@@ -34,6 +66,7 @@ export interface ExplainerResult {
   rank: number | null;
   visualization_url: string | null;
   mu_fidelity: number | null;
+  forecast_fidelity?: number | null;
   abpc: number | null;
   sensitivity: number | null;
   complexity: number | null;
@@ -41,6 +74,17 @@ export interface ExplainerResult {
   error_message: string | null;
   token_attributions: TokenAttribution[] | null;
   current_step: string | null;
+  wave_attribution?: ECGWaveAttribution | null;
+  xai_metrics?: Record<string, { raw: number | null; score: number | null }> | null;
+  forecast_wave_intervals?: ECGForecastInterval[] | null;
+  ig_completeness?: {
+    prediction_delta: number;
+    attribution_sum: number;
+    absolute_error: number;
+    tolerance: number;
+    passed: boolean;
+    steps: number;
+  } | null;
   // Set when the result came from HPO-tuned hyperparameters
   hpo_params?: Record<string, string | number | boolean | null> | null;
   hpo_seconds?: number | null;
@@ -82,6 +126,7 @@ export interface ForecastInfo {
   // True only when a window was explicitly picked. The default view shows the whole
   // chain to choose from; a selection shows just the chosen window's horizon.
   window_selected?: boolean;
+  explained_step?: number;
 }
 
 export interface JobStatus {
@@ -93,6 +138,7 @@ export interface JobStatus {
   ranking_metric: string;
   predictions: PredictionItem[] | null;
   forecast: ForecastInfo | null;
+  heart_rate?: HeartRateInfo | null;
   original_data_url: string | null;
   results: ExplainerResult[];
   error_message: string | null;

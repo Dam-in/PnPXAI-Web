@@ -35,7 +35,7 @@ export default function TaskSelector({ selected, onSelect, disabled }: Props) {
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d={t.icon} />
             </svg>
             <span className="font-medium">{t.label}</span>
-            {t.comingSoon && <span className="text-[9px] text-gray-400">Coming Soon</span>}
+            {t.comingSoon && <span className="text-[0.5625rem] text-gray-400">Coming Soon</span>}
           </button>
         ))}
       </div>

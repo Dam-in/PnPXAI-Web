@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { ExplainerResult, JobStatus, TaskType } from "@/lib/types";
+import { ECG_RANKING_METRICS, isEcgDiagnosisModel } from "@/lib/ecg-diagnosis";
 import { metricsForTask } from "@/lib/metrics";
 
 interface Props {
@@ -12,6 +13,7 @@ interface Props {
   onToggleHidden: (name: string) => void;
   onSetAllHidden: (hidden: boolean) => void;
   task?: TaskType;
+  modelName?: string;
   metricWeights: Record<string, number>;
   onWeightChange: (metric: string, value: number) => void;
   onResetWeights: () => void;
@@ -28,11 +30,13 @@ const STATUS_STYLES: Record<string, { block: string; dot: string }> = {
 export default function ControlBox({
   explainers, displayNames, job, loading,
   hiddenExplainers, onToggleHidden, onSetAllHidden,
-  task, metricWeights, onWeightChange, onResetWeights,
+  task, modelName, metricWeights, onWeightChange, onResetWeights,
 }: Props) {
   // Only the metrics the backend computes for this task get a toggle and a weight
-  // control (text has no MuFidelity, time-series has neither classification metric).
-  const metricLabels = metricsForTask(task ?? "");
+  // control. ECG forecasting uses its waveform-group faithfulness metric.
+  const isEcg = isEcgDiagnosisModel(job?.model_name ?? modelName);
+  const twoColumnMetrics = task === "image" || isEcg;
+  const metricLabels = isEcg ? ECG_RANKING_METRICS : metricsForTask(task ?? "");
 
   const resultMap = new Map<string, ExplainerResult>();
   job?.results.forEach((r) => resultMap.set(r.explainer_name, r));
@@ -97,7 +101,7 @@ export default function ControlBox({
                 title={isHidden ? "Click to show" : (result?.current_step ?? status)}
               >
                 {result?.rank != null && (
-                  <span className="text-[11px] font-bold text-gray-400 w-4 text-center flex-shrink-0">
+                  <span className="text-[0.6875rem] font-bold text-gray-400 w-4 text-center flex-shrink-0">
                     #{result.rank}
                   </span>
                 )}
@@ -135,10 +139,10 @@ export default function ControlBox({
             {gearOpen && (
               <div className="absolute right-0 bottom-7 z-30 w-56 bg-white border border-gray-200 rounded-xl shadow-lg p-3">
                 <div className="flex items-center justify-between mb-2.5">
-                  <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wide">Adjust Weights</span>
+                  <span className="text-[0.625rem] font-semibold text-gray-500 uppercase tracking-wide">Adjust Weights</span>
                   <button
                     onClick={onResetWeights}
-                    className="text-[10px] text-gray-400 hover:text-blue-600 transition-colors"
+                    className="text-[0.625rem] text-gray-400 hover:text-blue-600 transition-colors"
                   >
                     reset
                   </button>
@@ -212,7 +216,7 @@ export default function ControlBox({
                         );
                       })}
                       {total === 0 && (
-                        <p className="text-[10px] text-gray-400 text-center mt-1">Select at least one metric</p>
+                        <p className="text-[0.625rem] text-gray-400 text-center mt-1">Select at least one metric</p>
                       )}
                     </div>
                   );
@@ -226,7 +230,7 @@ export default function ControlBox({
         {(() => {
           const activeCount = metricLabels.filter(({ key }) => (metricWeights[key] ?? 0) > 0).length;
           return (
-            <div className={`grid gap-1.5 ${task === "image" ? "grid-cols-2" : "grid-cols-3"}`}>
+            <div className={`grid gap-1.5 ${twoColumnMetrics ? "grid-cols-2" : "grid-cols-3"}`}>
               {metricLabels.map(({ key, label }) => {
                 const active = (metricWeights[key] ?? 0) > 0;
                 const isLast = active && activeCount === 1;
@@ -235,8 +239,9 @@ export default function ControlBox({
                     key={key}
                     onClick={() => { if (!isLast) onWeightChange(key, active ? 0 : 1); }}
                     disabled={isLast}
+                    aria-pressed={active}
                     title={isLast ? "At least one metric required" : undefined}
-                    className={`flex min-w-0 items-center justify-center gap-0.5 py-1.5 rounded-lg border font-semibold transition-all ${task === "image" ? "text-xs" : "text-[11px]"} ${
+                    className={`flex min-w-0 items-center justify-center gap-0.5 py-1.5 rounded-lg border font-semibold transition-all ${twoColumnMetrics ? "text-xs" : "text-[0.6875rem]"} ${
                       active
                         ? isLast
                           ? "bg-blue-50 border-blue-200 text-blue-400 cursor-not-allowed"
@@ -245,7 +250,7 @@ export default function ControlBox({
                     }`}
                   >
                     {label}
-                    <svg className={task === "image" ? "h-4 w-4 shrink-0" : "h-3 w-3 shrink-0"} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <svg className={twoColumnMetrics ? "h-4 w-4 shrink-0" : "h-3 w-3 shrink-0"} fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19V5M5 12l7-7 7 7" />
                     </svg>
                   </button>

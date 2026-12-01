@@ -6,6 +6,95 @@ body {
   @apply bg-gray-50 text-gray-900;
 }
 
+html:has(.explanation-page) {
+  font-size: clamp(1rem, calc(0.6rem + 0.5vw), 1.25rem);
+}
+
+.explanation-width {
+  width: 100%;
+}
+
+@media (min-width: 1100px) {
+  .explanation-width {
+    width: 80%;
+  }
+}
+
+.ecg-results-layout {
+  --ecg-panel-gap: 1rem;
+  --ecg-top-controls-height: 29rem;
+  --ecg-result-card-controls-height: 18rem;
+  --ecg-results-controls-height: calc(var(--ecg-result-card-controls-height) + 3rem);
+  --ecg-wave-height: clamp(8rem, 18dvh, 14rem);
+  gap: var(--ecg-panel-gap);
+}
+
+.ecg-overview-panel {
+  flex: none;
+  height: calc(var(--ecg-wave-height) + var(--ecg-top-controls-height));
+}
+
+.ecg-explanations-panel {
+  flex: none;
+  height: calc(var(--ecg-wave-height) + var(--ecg-results-controls-height));
+}
+
+@media (min-width: 1024px) {
+  .ecg-results-layout {
+    container-type: size;
+    --ecg-top-controls-height: 9.375rem;
+    --ecg-result-card-controls-height: 17.375rem;
+    --ecg-wave-height: max(
+      3.375rem,
+      calc((100cqh - var(--ecg-top-controls-height) - var(--ecg-results-controls-height) - var(--ecg-panel-gap)) / 2)
+    );
+  }
+}
+
+@media (min-width: 1280px) {
+  .ecg-results-layout {
+    --ecg-top-controls-height: 9.375rem;
+    --ecg-result-card-controls-height: 16.875rem;
+  }
+}
+
+@media (min-width: 1280px) and (min-height: 850px) {
+  .ecg-results-layout {
+    --ecg-top-controls-height: 7.625rem;
+    --ecg-result-card-controls-height: 16.875rem;
+  }
+}
+
+@media (min-width: 1024px) and (max-height: 849px) {
+  .ecg-overview-model > div {
+    margin-bottom: 0.25rem;
+    padding-bottom: 0.25rem;
+  }
+
+  .ecg-overview-trace {
+    margin-top: auto;
+  }
+
+  .ecg-overview-wave-bars {
+    container-type: inline-size;
+    gap: 1px;
+  }
+
+  .ecg-overview-wave-bars .ecg-wave-directions {
+    flex-wrap: nowrap;
+    column-gap: 0.25rem;
+    font-size: clamp(0.625rem, 4.5cqw, 0.875rem);
+  }
+
+  .ecg-overview-wave-bars .ecg-wave-directions > span {
+    white-space: nowrap;
+  }
+
+  .ecg-overview-wave-bars .ecg-wave-directions [aria-hidden] {
+    font-size: 1.15em;
+  }
+}
+
 @keyframes fadeSlideIn {
   from { opacity: 0; transform: translateY(8px); }
   to   { opacity: 1; transform: translateY(0); }

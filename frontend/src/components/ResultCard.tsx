@@ -2,9 +2,12 @@
 import { type ReactNode, useState, useCallback, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { ExplainerResult, TaskType } from "@/lib/types";
+import { ExplainerResult, ForecastInfo, HeartRateInfo, TaskType } from "@/lib/types";
 import { isMetricMissing, metricsForTask } from "@/lib/metrics";
 import RetryImage from "./RetryImage";
+import ForecastWaveRanks from "./ForecastWaveRanks";
+import ECGXaiMetrics from "./ECGXaiMetrics";
+import { ECGAttributionCard } from "./HeartRateOutput";
 
 export type ResultCardLayout = (parts: { visualization: ReactNode; heading: ReactNode; optimize: ReactNode; metrics: ReactNode }) => ReactNode;
 
@@ -16,12 +19,14 @@ interface Props {
   modelName?: string;
   dataUrl?: string | null;
   isExpanded?: boolean;
+  heartRate?: HeartRateInfo | null;
+  forecast?: ForecastInfo | null;
   renderLayout?: ResultCardLayout;
 }
 
 const BAR_HEIGHTS = [45, 85, 35, 100, 60, 75, 40, 90, 55, 70];
 
-export default function ResultCard({ result, task, activeMetrics, metricWeights = {}, modelName, dataUrl, isExpanded, renderLayout }: Props) {
+export default function ResultCard({ result, task, activeMetrics, metricWeights = {}, modelName, dataUrl, isExpanded, renderLayout, heartRate, forecast }: Props) {
   const [showZoom, setShowZoom] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -110,19 +115,28 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
     document.body
   );
 
+  const rankBadge = result.rank == null ? null : (
+    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white shadow">
+      #{result.rank}
+    </span>
+  );
+
+  const hasEcgAttribution = Boolean(isCompleted && heartRate && result.wave_attribution);
   const visualization = (
-    <div className={`relative ${task === "image" ? "min-h-0 flex-1 bg-white" : task === "text" ? "min-h-0 flex-1 bg-gray-50" : "flex-shrink-0 flex-1 min-h-0 bg-gray-50"}`}>
-      {result.rank != null && (
-        <div className="absolute top-2 left-2 z-10 w-7 h-7 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center shadow">
-          #{result.rank}
-        </div>
+    <div className={`relative ${task === "image" ? "min-h-0 flex-1 bg-white" : hasEcgAttribution ? "shrink-0 grow bg-gray-50" : "min-h-0 flex-1 bg-gray-50"}`}>
+      {!heartRate && rankBadge && <div className="absolute left-2 top-2 z-10">{rankBadge}</div>}
+      {isCompleted && heartRate && result.wave_attribution && (
+        <ECGAttributionCard data={heartRate} attribution={result.wave_attribution} method={result.explainer_name} />
       )}
-      {isCompleted && result.visualization_url && (
+      {isCompleted && result.forecast_wave_intervals && (
+        <ForecastWaveRanks intervals={result.forecast_wave_intervals} unsigned={result.explainer_name === "VarGrad"} forecast={forecast} />
+      )}
+      {isCompleted && !result.forecast_wave_intervals && result.visualization_url && (
         <>
           <RetryImage
             src={result.visualization_url}
             alt={result.display_name}
-            className={task === "image" ? "mx-auto block h-full w-auto max-w-full object-contain" : "w-full h-full object-contain"}
+            className={task === "image" ? "mx-auto block h-full w-auto max-w-full object-contain" : task === "timeseries" ? "mx-auto block h-full max-h-48 w-full object-contain" : "w-full h-full object-contain"}
             draggable={false}
           />
           {/* Unified action buttons — all tasks */}
@@ -157,7 +171,7 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
             {result.token_attributions.map((ta, i) => (
               <span
                 key={i}
-                className="px-0.5 py-px rounded text-[10px]"
+                className="px-0.5 py-px rounded text-[0.625rem]"
                 style={{
                   backgroundColor: `rgba(${ta.score < 0 ? "37, 99, 235" : "239, 68, 68"}, ${Math.min(Math.abs(ta.score), 1) * 0.7})`,
                   color: Math.abs(ta.score) > 0.5 ? "white" : "inherit",
@@ -225,7 +239,7 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
           </div>
 
           {/* Real step from backend */}
-          <span className="text-[10px] font-mono text-blue-400 tracking-wide w-full text-center px-2">
+          <span className="text-[0.625rem] font-mono text-blue-400 tracking-wide w-full text-center px-2">
             {result.current_step ?? "Explaining..."}
           </span>
         </div>
@@ -235,7 +249,7 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
 
   const heading = <h4 className={`truncate font-semibold text-gray-800 ${renderLayout ? "text-lg" : "text-base"}`}>{result.display_name}</h4>;
 
-  const optimize = isCompleted && modelName && dataUrl ? (
+  const optimize = isCompleted && modelName && dataUrl && !heartRate && !result.forecast_wave_intervals ? (
     <Link
       href={(() => {
         const p = new URLSearchParams({
@@ -261,7 +275,24 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
     </Link>
   ) : null;
 
-  const metricGrid = isCompleted && (
+  const waveformMetricDescriptions: Record<string, string> = {
+    faithfulness: "Pairwise agreement between summed attribution magnitude and the prediction change after masking each ECG interval. Ties count as half.",
+    sensitivity: "Similarity of signed interval attributions after small noise is added to the input ECG.",
+    complexity: "Concentration of attribution magnitude across the detected intervals.",
+  };
+  const metricGrid = isCompleted && (result.forecast_wave_intervals ? (
+    <div className="mt-2 grid grid-cols-3 gap-1">
+      {metrics.map((metric) => (
+        <div key={metric.key} className="flex min-h-[68px] min-w-0 flex-col justify-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-2"
+          title={waveformMetricDescriptions[metric.key]}>
+          <div className="truncate text-sm font-medium leading-tight text-slate-600">{metric.label}</div>
+          <div className="text-xl font-semibold leading-tight tabular-nums text-slate-900">{metric.missing ? "n/a" : metric.value.toFixed(3)}</div>
+        </div>
+      ))}
+    </div>
+  ) : heartRate ? (
+    <div className="mt-1.5"><ECGXaiMetrics metrics={result.xai_metrics} large /></div>
+  ) : (
     <div className={compactMetrics ? `grid ${task === "text" ? "grid-cols-3 grid-rows-1" : "grid-cols-2"} ${renderLayout ? "min-h-0 flex-1 gap-1" : "mt-2 gap-1.5"} ${renderLayout && task === "image" ? "grid-rows-2" : ""}` : `flex flex-col ${isExpanded || task === "text" ? "mt-1 gap-0.5" : "mt-2 gap-1"}`}>
       {metrics.map((m) => {
         const isRanked = activeMetrics.includes(m.key);
@@ -276,14 +307,14 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
               className={`flex min-w-0 flex-col justify-center rounded-md border px-1.5 ${renderLayout ? "min-h-0 overflow-hidden [container-type:size]" : "py-1"} ${isRanked ? "border-slate-200 bg-slate-50" : "border-gray-100 bg-white"}`}
               title={m.missing ? `${m.label} is unavailable — counted as 0` : `${m.label} · higher is better`}
             >
-              <div className={`font-medium leading-tight ${renderLayout ? "truncate text-[clamp(0.6875rem,min(32cqh,11cqw),0.9375rem)]" : "break-words text-[10px]"} ${isRanked ? "text-slate-600" : "text-gray-500"}`}>
+              <div className={`font-medium leading-tight ${renderLayout ? "truncate text-[clamp(0.6875rem,min(32cqh,11cqw),0.9375rem)]" : "break-words text-[0.625rem]"} ${isRanked ? "text-slate-600" : "text-gray-500"}`}>
                 {m.label}
               </div>
               <div className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-1">
                 <span className={`font-mono font-semibold leading-tight ${renderLayout ? "text-[clamp(0.8125rem,min(40cqh,16cqw),1.25rem)]" : "text-xs"} ${m.missing || !isRanked ? "text-gray-500" : "text-slate-900"}`}>
                   {m.missing ? "n/a" : m.value.toFixed(3)}
                 </span>
-                {pct !== null && <span className={`leading-tight text-slate-500 ${renderLayout ? "text-[clamp(0.6875rem,min(25cqh,9cqw),0.8125rem)]" : "text-[10px]"}`} title={`Ranking weight ${pct}%`}>{pct}%</span>}
+                {pct !== null && <span className={`leading-tight text-slate-500 ${renderLayout ? "text-[clamp(0.6875rem,min(25cqh,9cqw),0.8125rem)]" : "text-[0.625rem]"}`} title={`Ranking weight ${pct}%`}>{pct}%</span>}
               </div>
             </div>
           );
@@ -309,13 +340,13 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
                 : undefined}
             >
               {m.value.toFixed(3)}
-              {m.missing && <span className="ml-0.5 not-italic text-[10px] align-super">n/a</span>}
+              {m.missing && <span className="ml-0.5 not-italic text-[0.625rem] align-super">n/a</span>}
             </span>
           </div>
         );
       })}
     </div>
-  );
+  ));
 
   if (renderLayout) {
     return <>{zoomModal}{renderLayout({ visualization, heading, optimize, metrics: metricGrid })}</>;
@@ -325,9 +356,9 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
       {zoomModal}
       {visualization}
-      <div className="shrink-0 p-3">
+      <div className={`shrink-0 ${hasEcgAttribution ? "px-3 py-2" : "p-3"}`}>
         <div className="flex items-center justify-between gap-1">
-          {heading}
+          {heartRate ? <div className="flex min-w-0 items-center gap-2">{rankBadge}{heading}</div> : heading}
           {optimize}
         </div>
         {metricGrid}

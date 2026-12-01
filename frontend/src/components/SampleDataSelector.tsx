@@ -46,17 +46,23 @@ const SAMPLE_INFO: Record<string, { desc: string; source: string; url?: string; 
     url: "https://huggingface.co/datasets/toxigen/toxigen-data",
     task: "text",
   },
-  // Time-series
-  "boiler.csv": {
-    desc: "Simulated industrial boiler sensor data for fault detection & classification. 20 sensor channels (steam pressure, temperatures, damper angle, gas consumption, etc.), 200 timesteps. Binary label: normal vs. abnormal blow-down.",
-    source: "IEEE DataPort — Simulated Boiler Data for Fault Detection and Classification",
-    url: "https://ieee-dataport.org/open-access/simulated-boiler-data-fault-detection-and-classification",
+  "PTB-XL_heart_rate_correct.csv": {
+    desc: "Held-out Lead II ECG at 100 Hz. The model prediction agrees with the PTB-XL+ heart-rate class.",
+    source: "PhysioNet PTB-XL and PTB-XL+ · CC BY 4.0",
+    url: "https://physionet.org/content/ptb-xl-plus/1.0.0/",
     task: "timeseries",
   },
-  "ecg5000.csv": {
-    desc: "ECG heartbeat classification (5 classes: normal + 4 abnormal). 1 channel, 140 timesteps. From UCR ECG5000 dataset.",
-    source: "UCR Time Series Archive — ECG5000",
-    url: "https://www.timeseriesclassification.com/description.php?Dataset=ECG5000",
+  // Both samples use the same window from PTB-XL ECG record 9 (test fold 10).
+  "PTB-XL_univariate.csv": {
+    desc: "Univariate ECG at 100 Hz. Lead II is used to predict its next 96 samples.",
+    source: "PhysioNet PTB-XL · CC BY 4.0",
+    url: "https://physionet.org/content/ptb-xl/1.0.3/",
+    task: "timeseries",
+  },
+  "PTB-XL_multivariate.csv": {
+    desc: "Multivariate ECG at 100 Hz. All 12 leads are used to predict the next 96 samples of Lead II.",
+    source: "PhysioNet PTB-XL · CC BY 4.0",
+    url: "https://physionet.org/content/ptb-xl/1.0.3/",
     task: "timeseries",
   },
 };
@@ -80,6 +86,10 @@ const pascalCase = (snake: string) =>
   snake.split("_").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join("");
 
 const displayName = (name: string) => {
+  if (name === "PTB-XL_normal.csv" || name === "PTB-XL_lead_ii_normal.csv") return "ECG sample 1";
+  if (name === "PTB-XL_abnormal.csv" || name === "PTB-XL_lead_ii_abnormal.csv") return "ECG sample 2";
+  if (name === "PTB-XL_univariate.csv") return "PTB-XL · Univariate";
+  if (name === "PTB-XL_multivariate.csv") return "PTB-XL · Multivariate";
   const base = name.replace(/\.[^.]+$/, "");
   const m = TOXIGEN_SAMPLE.exec(base);
   return m ? `${toxicityLabel(Number(m[1]))}_${pascalCase(m[2])}` : base.replace(/[_-]/g, " ");
@@ -106,7 +116,7 @@ function InfoBadge({ info, open, onToggle, onClose, alignRight }: InfoBadgeProps
     >
       <span
         onClick={(e) => { e.stopPropagation(); onToggle(); }}
-        className="w-3.5 h-3.5 rounded-full bg-gray-200 hover:bg-blue-200 text-gray-500 hover:text-blue-600 flex items-center justify-center cursor-pointer text-[8px] font-bold transition-colors"
+        className="w-3.5 h-3.5 rounded-full bg-gray-200 hover:bg-blue-200 text-gray-500 hover:text-blue-600 flex items-center justify-center cursor-pointer text-[0.5rem] font-bold transition-colors"
         title="Dataset info"
       >?</span>
       {open && (
@@ -119,8 +129,8 @@ function InfoBadge({ info, open, onToggle, onClose, alignRight }: InfoBadgeProps
           onClick={(e) => e.stopPropagation()}
         >
           <div className="bg-white border border-gray-200 rounded-lg shadow-lg p-2.5 text-left">
-            <p className="text-[10px] text-gray-700 leading-snug mb-1.5">{info.desc}</p>
-            <p className="text-[9px] text-gray-500 leading-snug">
+            <p className="text-[0.625rem] text-gray-700 leading-snug mb-1.5">{info.desc}</p>
+            <p className="text-[0.5625rem] text-gray-500 leading-snug">
               <span className="font-semibold">Source:</span>{" "}
               {info.url ? (
                 <a href={info.url} target="_blank" rel="noopener noreferrer"
@@ -231,7 +241,7 @@ export default function SampleDataSelector({ task, model, onSampleSelect, disabl
               title={isIncompat ? s.reason : previews[s.name]}
             >
               <div className="flex items-center gap-1.5">
-                <p className={`flex-1 min-w-0 truncate text-[11px] leading-tight ${
+                <p className={`flex-1 min-w-0 truncate text-[0.6875rem] leading-tight ${
                   isIncompat ? "text-gray-400" : isSelected ? "text-blue-700 font-semibold" : "text-gray-700 font-medium"
                 }`}>
                   Sample {index + 1}
@@ -248,9 +258,9 @@ export default function SampleDataSelector({ task, model, onSampleSelect, disabl
                 <DownloadLink task={task} name={s.name} />
               </div>
               {previews[s.name] && (
-                <p className="text-[10px] text-gray-400 leading-tight truncate mt-0.5">{previews[s.name]}</p>
+                <p className="text-[0.625rem] text-gray-400 leading-tight truncate mt-0.5">{previews[s.name]}</p>
               )}
-              {isIncompat && s.reason && <p className="text-[8px] text-red-400 truncate">{s.reason}</p>}
+              {isIncompat && s.reason && <p className="text-[0.5rem] text-red-400 truncate">{s.reason}</p>}
             </button>
           );
         })}
@@ -291,7 +301,7 @@ export default function SampleDataSelector({ task, model, onSampleSelect, disabl
 
               <div className="flex items-center justify-between mt-1">
                 <div className="flex-1 min-w-0 flex items-center gap-1">
-                  <p className={`text-[10px] capitalize leading-tight break-words ${
+                  <p className={`text-[0.625rem] capitalize leading-tight break-words ${
                     isIncompat ? "text-gray-400" : selected === s.name ? "text-blue-700 font-semibold" : "text-gray-600"
                   }`}>
                     {displayName(s.name)}
@@ -308,7 +318,7 @@ export default function SampleDataSelector({ task, model, onSampleSelect, disabl
                 </div>
                 <DownloadLink task={task} name={s.name} />
               </div>
-              {isIncompat && s.reason && <p className="text-[8px] text-red-400 truncate">{s.reason}</p>}
+              {isIncompat && s.reason && <p className="text-[0.5rem] text-red-400 truncate">{s.reason}</p>}
             </button>
           );
         })}
@@ -338,7 +348,7 @@ export default function SampleDataSelector({ task, model, onSampleSelect, disabl
       {loading && <p className="text-xs text-blue-600 animate-pulse">Loading data...</p>}
 
       {info && (
-        <p className="text-[10px] text-gray-400 leading-snug">
+        <p className="text-[0.625rem] text-gray-400 leading-snug">
           {info.desc}{" "}
           {info.url ? (
             <a href={info.url} target="_blank" rel="noopener noreferrer" className="text-blue-500 hover:text-blue-700 underline">
@@ -354,7 +364,7 @@ export default function SampleDataSelector({ task, model, onSampleSelect, disabl
         <a
           href={`/api/samples/${task}/${selected}`}
           download={selected}
-          className="inline-flex items-center gap-1 text-[10px] text-gray-400 hover:text-gray-600"
+          className="inline-flex items-center gap-1 text-[0.625rem] text-gray-400 hover:text-gray-600"
         >
           <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />

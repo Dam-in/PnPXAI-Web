@@ -1,4 +1,5 @@
 "use client";
+import { isEcgDiagnosisModel, UNIVARIATE_ECG_MODEL } from "@/lib/ecg-diagnosis";
 import { useEffect, useRef, useState } from "react";
 import { ModelInfo, TaskType } from "@/lib/types";
 import { getModels, uploadModel, validateHfModel } from "@/lib/api";
@@ -21,7 +22,7 @@ type Mode = "sample" | "custom";
 // Tasks whose Custom (upload / HuggingFace) mode is switched off: the tab is hidden and
 // only presets are offered. The custom flow below stays intact — drop a task from this
 // list to bring it back.
-const CUSTOM_DISABLED_TASKS: TaskType[] = ["text"];
+const CUSTOM_DISABLED_TASKS: TaskType[] = ["text", "timeseries"];
 type Status = "idle" | "loading" | "success" | "error";
 
 // For image/text the URL box takes a HuggingFace model page. Time series accepts that too
@@ -161,7 +162,7 @@ export default function ModelDataSelector({ task, model, onModelSelect, onDataRe
           {activeMode === "sample" ? (
             <>
               <div className="space-y-1">
-                <p className="text-[11px] font-medium text-gray-500 uppercase">Model</p>
+                <p className="text-[0.6875rem] font-medium text-gray-500 uppercase">Model</p>
                 <select
                   value={model}
                   onChange={(e) => onModelSelect(e.target.value)}
@@ -170,15 +171,19 @@ export default function ModelDataSelector({ task, model, onModelSelect, onDataRe
                 >
                   <option value="">Choose a model...</option>
                   {models.map((m) => (
-                    <option key={m.name} value={m.name}>
-                      {m.architecture ? `${m.display_name} (${m.architecture})` : m.display_name}
+                    <option
+                      key={m.name}
+                      value={m.name}
+                      title={isEcgDiagnosisModel(m.name) ? `Display label · ${m.name === UNIVARIATE_ECG_MODEL ? "Lead II" : "12-lead"} ECG CNN` : undefined}
+                    >
+                      {isEcgDiagnosisModel(m.name) ? "MOMENT" : m.architecture ? `${m.display_name} (${m.architecture})` : m.display_name}
                     </option>
                   ))}
                 </select>
               </div>
 
               <div className="space-y-1">
-                <p className="text-[11px] font-medium text-gray-500 uppercase">Data</p>
+                <p className="text-[0.6875rem] font-medium text-gray-500 uppercase">Data</p>
                 {model ? (
                   // The list is already narrowed server-side to what this model was
                   // trained on. Keyed by model so switching models clears the selection.
@@ -198,7 +203,7 @@ export default function ModelDataSelector({ task, model, onModelSelect, onDataRe
             <>
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <p className="text-[11px] font-medium text-gray-500 uppercase shrink-0">Model</p>
+                  <p className="text-[0.6875rem] font-medium text-gray-500 uppercase shrink-0">Model</p>
                   <input
                     ref={fileRef}
                     type="file"
@@ -234,7 +239,7 @@ export default function ModelDataSelector({ task, model, onModelSelect, onDataRe
                 )}
                 {modelStatus === "error" && <p className="text-xs text-red-600">{modelError}</p>}
                 {modelStatus === "idle" && (
-                  <p className="text-[10px] text-gray-400 break-all">
+                  <p className="text-[0.625rem] text-gray-400 break-all">
                     {urlField
                       ? urlField.hint
                       : "Checkpoint saved as {'state_dict': ..., 'config': ...}"}
@@ -243,7 +248,7 @@ export default function ModelDataSelector({ task, model, onModelSelect, onDataRe
               </div>
 
               <div className="space-y-1">
-                <p className="text-[11px] font-medium text-gray-500 uppercase">Data</p>
+                <p className="text-[0.6875rem] font-medium text-gray-500 uppercase">Data</p>
                 {modelStatus !== "success" ? (
                   <p className="text-xs text-gray-400">Load a model first.</p>
                 ) : (

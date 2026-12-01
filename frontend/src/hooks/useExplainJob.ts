@@ -33,7 +33,7 @@ export function useExplainJob() {
   }, []);
 
   const startJob = useCallback(
-    async (task: TaskType, file: File | Blob, modelName: string, explainerNames: string[], rankingMetric: string, dataName?: string, tsWindowIndex?: number, useHpo: boolean = false) => {
+    async (task: TaskType, file: File | Blob, modelName: string, explainerNames: string[], rankingMetric: string, dataName?: string, tsWindowIndex?: number, useHpo: boolean = false, tsTargetStep?: number) => {
       const myGeneration = ++generationRef.current;
       // Clear the previous job's id, or a cancel during submit would go to that one.
       jobIdRef.current = null;
@@ -44,7 +44,7 @@ export function useExplainJob() {
       stopPolling();
 
       try {
-        const jobId = await submitExplainJob(task, file, modelName, explainerNames, rankingMetric, dataName, tsWindowIndex, useHpo);
+        const jobId = await submitExplainJob(task, file, modelName, explainerNames, rankingMetric, dataName, tsWindowIndex, useHpo, tsTargetStep);
         if (myGeneration !== generationRef.current) return;
         jobIdRef.current = jobId;
         if (cancelPendingRef.current) {

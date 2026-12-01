@@ -1,0 +1,19 @@
+{
+  "validation_auroc": 0.9022693909646933,
+  "test_auroc": 0.8948001541510682,
+  "test_auprc": 0.9269817324772176,
+  "test_accuracy": 0.8144280968201234,
+  "test_balanced_accuracy": 0.8110837370623211,
+  "test_macro_f1": 0.8110433092312368,
+  "test_confusion_matrix": [
+    [
+      717,
+      195
+    ],
+    [
+      196,
+      999
+    ]
+  ],
+  "test_records": 2107
+}

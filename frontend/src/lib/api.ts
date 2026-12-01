@@ -67,6 +67,7 @@ export async function submitExplainJob(
   dataName?: string,
   tsWindowIndex?: number,
   useHpo: boolean = false,
+  tsTargetStep?: number,
 ): Promise<string> {
   const formData = new FormData();
   formData.append("file", file);
@@ -82,6 +83,7 @@ export async function submitExplainJob(
   // Re-anchors the time-series backtest so this chained window's context is what
   // gets explained (a chart window click), instead of the default (window 0).
   if (tsWindowIndex !== undefined) params.set("ts_window_index", String(tsWindowIndex));
+  if (tsTargetStep !== undefined) params.set("ts_target_step", String(tsTargetStep));
   // Image only: tune each explainer's hyperparameters before explaining.
   if (useHpo) params.set("use_hpo", "true");
 

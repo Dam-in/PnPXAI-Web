@@ -17,7 +17,7 @@ interface Props {
   // Time-series only: clicking a chained forecast window re-runs the explanation
   // anchored on that window's own input instead of the default (earliest) one.
   // null clears the selection and brings the whole chain back (the Reset button).
-  onWindowExplain?: (windowIndex: number | null) => void;
+  onWindowExplain?: (windowIndex: number | null, step?: number) => void;
   windowExplainDisabled?: boolean;
   bestVisualization?: ReactNode;
   bestHeading?: ReactNode;
@@ -123,23 +123,20 @@ function levelBoxStyle(f: number, prob: number): React.CSSProperties {
   };
 }
 
-// The input window the model saw, followed by the horizon it predicted — with the
-// observed values over that same horizon overlaid when the upload was long enough to
-// hold them out (a back-test), so predicted and actual can be read against each other.
-// The backend caps the chained horizon to a small recent slice, so this always fits in
-// one view -- no scrolling or zooming needed.
+// Plot the observed context and forecasts on the same time axis.
 function ForecastChart({
   forecast,
   onWindowExplain,
+  pointSelection,
   disabled,
 }: {
   forecast: ForecastInfo;
   // null clears the selection and brings the whole chain back (the Reset button).
-  onWindowExplain?: (windowIndex: number | null) => void;
+  onWindowExplain?: (windowIndex: number | null, step?: number) => void;
+  pointSelection?: boolean;
   disabled?: boolean;
 }) {
   const [channel, setChannel] = useState(forecast.attributed_channel);
-  const [hoveredWindow, setHoveredWindow] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
 
   const ch = Math.min(channel, forecast.col_names.length - 1);
@@ -170,6 +167,7 @@ function ForecastChart({
   // time, so it's memoized on the data itself (forecast + channel) and nothing else.
   const chart = useMemo(() => {
     const context = forecast.context.map((row) => row[ch]);
+    const contextLength = context.length;
     const fullPredicted = forecast.predicted.map((row) => row[ch]);
     const fullActual = forecast.actual ? forecast.actual.map((row) => row[ch]) : null;
     const fullHorizonLabels = forecast.horizon_labels ?? [];
@@ -179,15 +177,9 @@ function ForecastChart({
     const windowLen =
       forecast.window_len && forecast.window_len > 0 ? forecast.window_len : fullPredicted.length;
     const totalWindows = windowLen > 0 ? Math.round(fullPredicted.length / windowLen) : 1;
-    // Which window `context` (and the explainers) actually describes -- everything
-    // before it is dropped below so the chart never shows two windows' worth of
-    // history/predictions mixed together; only this window's own history onward.
+    // The default view shows the forecast chain. A selection shows one horizon.
     const absoluteExplainedIdx = Math.min(forecast.explained_window_index ?? 0, totalWindows - 1);
     const trimStart = absoluteExplainedIdx * windowLen;
-    // Two display modes. By default the whole chain is drawn, so there is something to
-    // pick from. Once a window is picked, only that window's own horizon is drawn --
-    // one input window and the pred_len it produced, which is exactly what the
-    // attributions below describe. Reset goes back to the chain.
     const selected = forecast.window_selected ?? false;
     const trimEnd = selected ? trimStart + windowLen : fullPredicted.length;
     const predicted = fullPredicted.slice(trimStart, trimEnd);
@@ -197,37 +189,39 @@ function ForecastChart({
     // display-relative window 0 now.
     const maxWindows = selected ? 1 : totalWindows - absoluteExplainedIdx;
 
-    const ctxLen = context.length;
-    const n = ctxLen + predicted.length;
+    const n = contextLength + predicted.length;
 
     const allValues = [...context, ...predicted, ...(actual ?? [])];
     const min = Math.min(...allValues);
     const max = Math.max(...allValues);
     const range = max - min || 1;
 
-    const stepX = (CHART_W - CHART_PAD * 2) / Math.max(n - 1, 1);
-    const xAt = (i: number) => CHART_PAD + i * stepX;
+    const plotWidth = CHART_W - CHART_PAD * 2;
+    const split = contextLength > 0 && predicted.length > 0;
+    const boundaryIndex = contextLength - 0.5;
+    const inputWidth = plotWidth * 0.58;
+    const boundaryX = CHART_PAD + inputWidth;
+    const outputStep = split ? (plotWidth - inputWidth) / (predicted.length - 0.5)
+      : plotWidth / Math.max(n - 1, 1);
+    const xAt = (i: number) => {
+      if (!split) return CHART_PAD + i * outputStep;
+      return i < boundaryIndex
+        ? CHART_PAD + i / boundaryIndex * inputWidth
+        : boundaryX + (i - boundaryIndex) * outputStep;
+    };
     const yAt = (v: number) => CHART_H - CHART_PAD - ((v - min) / range) * (CHART_H - CHART_PAD * 2);
     const pt = (i: number, v: number) => `${xAt(i)},${yAt(v)}`;
 
-    // Both horizon lines start at the last context point so they read as continuations
-    // of the input rather than as free-floating segments.
-    const anchor = pt(ctxLen - 1, context[ctxLen - 1]);
     const contextPoints = context.map((v, i) => pt(i, v)).join(" ");
-    const predPoints = [anchor, ...predicted.map((v, i) => pt(ctxLen + i, v))].join(" ");
-    const actualPoints = actual
-      ? [anchor, ...actual.map((v, i) => pt(ctxLen + i, v))].join(" ")
-      : null;
-
-    // Mark where every chained window ends and the next (re-fed with real context)
-    // begins.
-    const windowBoundaries = Array.from({ length: maxWindows - 1 }, (_, i) => ctxLen + (i + 1) * windowLen);
+    const predPoints = predicted.map((v, i) => pt(contextLength + i, v)).join(" ");
+    const actualPoints = actual?.map((v, i) => pt(contextLength + i, v)).join(" ");
+    const windowBoundaries = Array.from({ length: maxWindows - 1 }, (_, i) => contextLength + (i + 1) * windowLen);
 
     const labels = [...(forecast.context_labels ?? []), ...horizonLabels];
     const hasLabels = labels.length === n;
-    const xTickIndices = Array.from({ length: N_X_TICKS }, (_, i) =>
-      Math.round((i * (n - 1)) / (N_X_TICKS - 1))
-    );
+    const xTickIndices = split
+      ? Array.from(new Set([0, Math.floor(contextLength / 2), contextLength, contextLength + Math.floor(predicted.length / 2), n - 1]))
+      : Array.from({ length: N_X_TICKS }, (_, i) => Math.round((i * (n - 1)) / (N_X_TICKS - 1)));
     const yTickValues = Array.from({ length: N_Y_TICKS }, (_, i) => max - (i * range) / (N_Y_TICKS - 1));
 
     // Scored over the *whole* back-test chain, not just what's currently displayed --
@@ -244,14 +238,14 @@ function ForecastChart({
     }
 
     return {
-      context, predicted, actual, windowLen, maxWindows, absoluteExplainedIdx, selected, ctxLen, n,
-      stepX, xAt, yAt, contextPoints, predPoints, actualPoints, windowBoundaries, labels, hasLabels,
+      predicted, actual, contextLength, windowLen, maxWindows, absoluteExplainedIdx, selected, n,
+      outputStep, xAt, yAt, contextPoints, predPoints, actualPoints, windowBoundaries, labels, hasLabels,
       xTickIndices, yTickValues, mae, mape,
     };
   }, [forecast, ch]);
   const {
-    context, predicted, actual, windowLen, maxWindows, absoluteExplainedIdx, selected, ctxLen, n,
-    stepX, xAt, yAt, contextPoints, predPoints, actualPoints, windowBoundaries, labels, hasLabels,
+    predicted, actual, contextLength, windowLen, maxWindows, absoluteExplainedIdx, selected, n,
+    outputStep, xAt, yAt, contextPoints, predPoints, actualPoints, windowBoundaries, labels, hasLabels,
     xTickIndices, yTickValues, mae, mape,
   } = chart;
 
@@ -261,39 +255,46 @@ function ForecastChart({
   // window alone, and clicking it would just re-run the identical job. Reset is the way
   // back, and it stays enabled.
   const resettable = !!onWindowExplain && !disabled;
-  const clickable = resettable && !selected;
-  const windowIndexAt = (clientX: number): number | null => {
+  const clickable = resettable && (pointSelection || !selected);
+  const selectedStep = Math.min(forecast.explained_step ?? 0, predicted.length - 1);
+  const forecastIndexAt = (clientX: number) => {
     const box = svgRef.current?.getBoundingClientRect();
-    if (!box || box.width === 0) return null;
-    const vbX = ((clientX - box.left) / box.width) * CHART_W;
-    const w = Math.floor((((vbX - CHART_PAD) / stepX) - ctxLen) / windowLen);
-    return w >= 0 && w < maxWindows ? w : null;
+    if (!box?.width) return null;
+    const vbX = (clientX - box.left) / box.width * CHART_W;
+    return (vbX - xAt(contextLength)) / outputStep;
   };
-  const windowRect = (w: number) => {
-    // Window 0's predicted/actual lines are anchored back at the last context point
-    // (ctxLen - 1), one step before its own painted region -- extend its highlight
-    // that same one step so it meets the gray history shading with no visible gap.
-    const x1 = xAt(w === 0 ? ctxLen - 1 : ctxLen + w * windowLen);
-    const x2 = xAt(ctxLen + (w + 1) * windowLen);
-    return { x: x1, width: Math.max(x2 - x1, 0) };
+  const pointAt = (clientX: number) => {
+    const relative = forecastIndexAt(clientX);
+    if (relative === null) return null;
+    const index = Math.round(relative);
+    return index >= 0 && index < predicted.length ? index : null;
   };
-
-  const showPointHovers = n <= MAX_HOVER_POINTS;
-  const showDots = n <= MAX_DOT_POINTS;
+  const explainPoint = (index: number) => {
+    const window = absoluteExplainedIdx + Math.floor(index / windowLen);
+    const step = index % windowLen;
+    if (clickable && (index !== selectedStep || window !== absoluteExplainedIdx)) {
+      onWindowExplain?.(window, step);
+    }
+  };
+  const windowIndexAt = (clientX: number): number | null => {
+    const relative = forecastIndexAt(clientX);
+    if (relative === null) return null;
+    const window = Math.floor(relative / windowLen);
+    return window >= 0 && window < maxWindows ? window : null;
+  };
+  const forecastBoundary = xAt(contextLength - 0.5);
+  const showPointHovers = predicted.length <= MAX_HOVER_POINTS;
+  const showDots = predicted.length <= MAX_DOT_POINTS;
 
   // Round dots and an unskewed triangle, in user units (see `scale` above).
   const dotRx = DOT_R / scale.x;
   const dotRy = DOT_R / scale.y;
 
-  // The explainers attribute one scalar: the first step of the explained window's
-  // horizon, on the attributed channel. That is exactly display index `ctxLen`, so the
-  // marker can point at the real datum rather than at the window as a whole. It is
-  // hidden on any other channel -- nothing was attributed there, and an unlabelled
-  // arrow would read as if something had been.
+  // The attribution target is one selected predicted value.
   const marker = useMemo(() => {
     if (ch !== forecast.attributed_channel || predicted.length === 0) return null;
-    const cx = xAt(ctxLen);
-    const py = yAt(predicted[0]);
+    const cx = xAt(contextLength + selectedStep);
+    const py = yAt(predicted[selectedStep]);
     const halfW = TRI_W / 2 / scale.x;
     const h = TRI_H / scale.y;
     const gap = TRI_GAP / scale.y;
@@ -305,17 +306,19 @@ function ForecastChart({
     const baseY = above ? tipY - h : tipY + h;
     return {
       points: `${cx - halfW},${baseY} ${cx + halfW},${baseY} ${cx},${tipY}`,
-      value: predicted[0],
-      label: hasLabels ? labels[ctxLen] : `t=${ctxLen}`,
+      value: predicted[selectedStep],
+      label: hasLabels ? labels[contextLength + selectedStep] : `t=${selectedStep}`,
     };
-  }, [ch, forecast.attributed_channel, predicted, xAt, yAt, ctxLen, scale, hasLabels, labels]);
+  }, [ch, forecast.attributed_channel, predicted, selectedStep, contextLength, xAt, yAt, scale, hasLabels, labels]);
 
   return (
-    <div className="w-full">
+    <div className="flex h-full min-h-0 w-full flex-col">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-1.5 text-sm text-gray-600">
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block w-4 h-1 bg-gray-400" /> Input
-        </span>
+        {contextLength > 0 && (
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block h-1 w-4 bg-gray-400" /> Input
+          </span>
+        )}
         {actual && (
           <span className="flex items-center gap-1.5">
             <span className="inline-block w-4 h-1 bg-gray-900" /> Actual
@@ -328,15 +331,15 @@ function ForecastChart({
         {marker && (
           <span
             className="flex items-center gap-1.5"
-            title="The single value the explainers attribute: the first predicted step of the explained window"
+            title="The forecast value explained by the attribution results below"
           >
-            <span className="text-blue-600 leading-none text-[10px]" aria-hidden>▼</span>
+            <span className="text-blue-600 leading-none text-[0.625rem]" aria-hidden>▼</span>
             Attribution target
           </span>
         )}
         <span className="text-gray-300">|</span>
         <span>
-          seq_len = <span className="font-bold text-gray-900">{ctxLen}</span>
+          seq_len = <span className="font-bold text-gray-900">{forecast.context.length}</span>
         </span>
         <span>
           pred_len = <span className="font-bold text-gray-900">{windowLen}</span>
@@ -384,22 +387,37 @@ function ForecastChart({
         </select>
       </div>
 
-      <div className="flex gap-1.5">
-        <div className="flex flex-col justify-between text-xs text-gray-500 h-40 py-0.5 flex-shrink-0">
+      {pointSelection && marker && (
+        <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-600">
+          <label className="flex items-center gap-1.5">
+            Explain point
+            <select aria-label="Forecast point to explain" value={selectedStep} disabled={!clickable}
+              onChange={(event) => explainPoint(Number(event.target.value))} className="rounded border px-1 py-0.5">
+              {predicted.map((_, index) => (
+                <option key={index} value={index}>{hasLabels ? labels[contextLength + index] : index + 1}</option>
+              ))}
+            </select>
+          </label>
+          <span>Predicted {formatAxisValue(marker.value)} mV</span>
+          {actual && <span>Actual {formatAxisValue(actual[selectedStep])} mV</span>}
+        </div>
+      )}
+
+      <div className="flex min-h-[140px] flex-1 gap-1.5">
+        <div className="mb-[1.125rem] flex shrink-0 flex-col justify-between py-0.5 text-xs text-gray-500">
           {yTickValues.map((v, i) => (
             <span key={i}>{formatAxisValue(v)}</span>
           ))}
         </div>
-        <div className="flex-1 min-w-0">
-          <svg ref={svgRef} viewBox={`0 0 ${CHART_W} ${CHART_H}`} preserveAspectRatio="none" className="w-full h-40">
-            {/* Shade the explained window's own history/lookback so it reads as
-                distinct from what it predicted -- moves with whichever window is
-                currently explained. */}
-            <rect x={0} y={0} width={xAt(ctxLen - 1)} height={CHART_H} fill="#F3F4F6" />
-            <line
-              x1={xAt(ctxLen - 1)} y1={0} x2={xAt(ctxLen - 1)} y2={CHART_H}
-              stroke="#9CA3AF" strokeWidth="1" strokeDasharray="3,3" vectorEffect="non-scaling-stroke"
-            />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <svg ref={svgRef} viewBox={`0 0 ${CHART_W} ${CHART_H}`} preserveAspectRatio="none" className="block h-0 min-h-0 w-full flex-1">
+            {contextLength > 0 && predicted.length > 0 && (
+              <g pointerEvents="none" aria-hidden="true">
+                <rect x={forecastBoundary} y={0} width={CHART_W - forecastBoundary} height={CHART_H} fill="#DBEAFE" />
+                <line x1={forecastBoundary} x2={forecastBoundary} y1={0} y2={CHART_H}
+                  stroke="#64748B" strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
+              </g>
+            )}
             {/* Boundaries between chained pred_len windows within the forecast. */}
             {windowBoundaries.map((idx) => (
               <line
@@ -408,13 +426,6 @@ function ForecastChart({
                 stroke="#E5E7EB" strokeWidth="1" strokeDasharray="2,2" vectorEffect="non-scaling-stroke"
               />
             ))}
-            {/* Persistent + hover highlights -- just the 1-2 windows that need it,
-                never one rect per window. The explained one is always display
-                window 0 -- everything before it was trimmed off above. */}
-            <rect {...windowRect(0)} y={0} height={CHART_H} fill="#3B82F6" fillOpacity={0.12} pointerEvents="none" />
-            {hoveredWindow !== null && hoveredWindow !== 0 && (
-              <rect {...windowRect(hoveredWindow)} y={0} height={CHART_H} fill="#3B82F6" fillOpacity={0.06} pointerEvents="none" />
-            )}
             <polyline points={contextPoints} fill="none" stroke="#6B7280" strokeWidth="1.3" vectorEffect="non-scaling-stroke" />
             {actualPoints && (
               <polyline points={actualPoints} fill="none" stroke="#111827" strokeWidth="1.3" vectorEffect="non-scaling-stroke" />
@@ -426,19 +437,16 @@ function ForecastChart({
                 click meant for the window overlay below. */}
             {showDots && (
               <g pointerEvents="none">
-                {context.map((v, i) => (
-                  <ellipse key={`cd${i}`} cx={xAt(i)} cy={yAt(v)} rx={dotRx} ry={dotRy} fill="#6B7280" />
-                ))}
                 {actual?.map((v, i) => (
-                  <ellipse key={`ad${i}`} cx={xAt(ctxLen + i)} cy={yAt(v)} rx={dotRx} ry={dotRy} fill="#111827" />
+                  <ellipse key={`ad${i}`} cx={xAt(contextLength + i)} cy={yAt(v)} rx={dotRx} ry={dotRy} fill="#111827" />
                 ))}
                 {predicted.map((v, i) => (
-                  <ellipse key={`pd${i}`} cx={xAt(ctxLen + i)} cy={yAt(v)} rx={dotRx} ry={dotRy} fill="#FF0000" />
+                  <ellipse key={`pd${i}`} cx={xAt(contextLength + i)} cy={yAt(v)} rx={dotRx} ry={dotRy} fill="#FF0000" />
                 ))}
               </g>
             )}
             {/* Everything hit-testable lives under this group, and the window
-                click/hover handlers sit on the group rather than on the overlay rect.
+                click handler sits on the group rather than on the overlay rect.
                 The per-point tooltip targets below are wide enough (r=6 against a
                 ~5-unit step) to blanket the predicted region, and they paint after the
                 overlay -- so SVG hit-testing hands them the click. As siblings of the
@@ -446,9 +454,12 @@ function ForecastChart({
                 the same handler and clicking a window keeps working anywhere in the
                 region, tooltip or not. */}
             <g
-              onMouseMove={(e) => setHoveredWindow(clickable ? windowIndexAt(e.clientX) : null)}
-              onMouseLeave={() => setHoveredWindow(null)}
               onClick={(e) => {
+                if (pointSelection) {
+                  const index = pointAt(e.clientX);
+                  if (index !== null) explainPoint(index);
+                  return;
+                }
                 const w = windowIndexAt(e.clientX);
                 // windowIndexAt is relative to what's currently displayed (already
                 // trimmed to start at absoluteExplainedIdx) -- convert back to an
@@ -458,25 +469,20 @@ function ForecastChart({
             >
               {/* Base hit area for the gaps between points. */}
               <rect
-                x={xAt(ctxLen)} y={0} width={Math.max(xAt(n - 1) - xAt(ctxLen), 0)} height={CHART_H}
+                x={xAt(contextLength)} y={0} width={Math.max(xAt(n - 1) - xAt(contextLength), 0)} height={CHART_H}
                 fill="transparent"
                 pointerEvents={clickable ? "all" : "none"}
                 style={{ cursor: clickable ? "pointer" : "default" }}
               />
               {/* Transparent hover targets: a transparent fill is not hit-tested unless
                   pointerEvents is forced on. */}
-              {showPointHovers && context.map((v, i) => (
-                <circle key={`c${i}`} cx={xAt(i)} cy={yAt(v)} r="6" fill="transparent" pointerEvents="all">
-                  <title>{`${hasLabels ? labels[i] : `t=${i}`}\nInput: ${formatAxisValue(v)}`}</title>
-                </circle>
-              ))}
               {showPointHovers && predicted.map((v, i) => (
                 <circle
-                  key={`p${i}`} cx={xAt(ctxLen + i)} cy={yAt(v)} r="6" fill="transparent"
+                  key={`p${i}`} cx={xAt(contextLength + i)} cy={yAt(v)} r="6" fill="transparent"
                   pointerEvents="all" style={{ cursor: clickable ? "pointer" : "default" }}
                 >
                   <title>
-                    {`${hasLabels ? labels[ctxLen + i] : `t=${ctxLen + i}`}\nPredicted: ${formatAxisValue(v)}` +
+                    {`${hasLabels ? labels[contextLength + i] : `t=${i}`}\nPredicted: ${formatAxisValue(v)}` +
                       (actual ? `\nActual: ${formatAxisValue(actual[i])}` : "")}
                   </title>
                 </circle>
@@ -490,16 +496,16 @@ function ForecastChart({
                   <title>
                     {`Attribution target\n${marker.label}\n` +
                       `Predicted ${forecast.col_names[ch]}: ${formatAxisValue(marker.value)}\n\n` +
-                      `Every attribution below is the gradient of this one value ` +
-                      `with respect to the input window.`}
+                      `The explanation methods below use this point as their target.`}
                   </title>
                 </polygon>
               )}
             </g>
           </svg>
-          <div className="flex justify-between text-xs text-gray-500 mt-0.5">
+          <div className="relative mt-0.5 h-4 shrink-0 text-xs text-gray-500">
             {xTickIndices.map((idx, i) => (
-              <span key={i}>{hasLabels ? labels[idx] : idx}</span>
+              <span key={i} className="absolute -translate-x-1/2 whitespace-nowrap"
+                style={{ left: `${xAt(idx) / CHART_W * 100}%` }}>{hasLabels ? labels[idx] : idx}</span>
             ))}
           </div>
         </div>
@@ -513,10 +519,18 @@ function ForecastChart({
   );
 }
 
-const SECTION_LABEL = "text-xs font-semibold text-gray-600 uppercase tracking-wide";
+const SECTION_LABEL_STYLE = "font-semibold text-gray-600 uppercase tracking-wide";
+export const SECTION_LABEL = `text-xs ${SECTION_LABEL_STYLE}`;
 
 // Header of the panel: which model produced the Input/Output below it.
-function ModelHeader({ task, modelName, dataName, explainer, optimize }: { task: TaskType; modelName: string; dataName?: string | null; explainer?: ReactNode; optimize?: ReactNode }) {
+export function ModelHeader({ task, modelName, displayName, dataName, explainer, optimize }: {
+  task: TaskType;
+  modelName: string;
+  displayName?: string;
+  dataName?: string | null;
+  explainer?: ReactNode;
+  optimize?: ReactNode;
+}) {
   const [models, setModels] = useState<ModelInfo[] | null>(null);
 
   useEffect(() => {
@@ -527,8 +541,7 @@ function ModelHeader({ task, modelName, dataName, explainer, optimize }: { task:
 
   const info = models?.find((m) => m.name === modelName);
   // Hold the name back until the list arrives, so a preset doesn't flash its raw id first.
-  const title = info?.display_name ?? (models ? modelName : "");
-  const isCustom = models !== null && !info;
+  const title = displayName ?? info?.display_name ?? (models ? modelName : "");
 
   return (
     <div className="flex items-center gap-3 pb-3 mb-3 border-b border-gray-100">
@@ -540,18 +553,13 @@ function ModelHeader({ task, modelName, dataName, explainer, optimize }: { task:
       </div>
       <div className={`min-w-0 ${explainer ? "" : "flex-1"}`}>
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide mr-0.5">Model</span>
-          <h3 className={`truncate font-semibold text-gray-800 ${task === "image" ? "text-lg" : "text-base"}`}>{title || "\u00a0"}</h3>
-          {isCustom && (
-            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md border bg-amber-50 text-amber-600 border-amber-200">
-              Custom
-            </span>
-          )}
+          <span className="text-[0.625rem] font-semibold text-gray-400 uppercase tracking-wide mr-0.5">Model</span>
+          <h3 title={displayName ? info?.description : undefined} className={`truncate font-semibold text-gray-800 ${task === "image" ? "text-lg" : "text-base"}`}>{title || "\u00a0"}</h3>
         </div>
       </div>
       {explainer && (
         <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 border-l border-gray-200 pl-3">
-          <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Best Explainer</span>
+          <span className="text-[0.625rem] font-semibold uppercase tracking-wide text-gray-400">Best Explainer</span>
           {explainer}
         </div>
       )}
@@ -572,11 +580,17 @@ function ModelHeader({ task, modelName, dataName, explainer, optimize }: { task:
   );
 }
 
-function PredictionDistribution({ predictions, fill = false }: { predictions: PredictionItem[]; fill?: boolean }) {
+export function PredictionDistribution({ predictions, fill = false, classOrder }: {
+  predictions: PredictionItem[];
+  fill?: boolean;
+  classOrder?: readonly string[];
+}) {
   const showAll = predictions.length <= FULL_LIST_MAX;
   const shown = showAll ? predictions : predictions.slice(0, 3);
-  const numbered = showAll ? ordinalLevels(shown) : null;
-  const levels = numbered ?? (showAll ? namedScaleLevels(shown) : null);
+  const numbered = showAll && !classOrder ? ordinalLevels(shown) : null;
+  const levels = classOrder
+    ? shown.map(({ class_name }) => classOrder.indexOf(class_name))
+    : numbered ?? (showAll ? namedScaleLevels(shown) : null);
   const ordered = levels
     ? shown
         .map((p, i) => ({ p, level: levels[i] }))
@@ -613,11 +627,11 @@ function PredictionDistribution({ predictions, fill = false }: { predictions: Pr
                   <>
                     <div className={`font-bold leading-none ${fill ? "text-[clamp(0.875rem,30cqh,1.5rem)]" : "text-base"}`}>{level}</div>
                     {band && (
-                      <div className={`mt-1 break-words font-semibold uppercase leading-tight opacity-90 ${fill ? "text-[clamp(0.5625rem,min(18cqh,10cqw),0.8125rem)]" : "text-[8px]"}`}>
+                      <div className={`mt-1 break-words font-semibold uppercase leading-tight opacity-90 ${fill ? "text-[clamp(0.5625rem,min(18cqh,10cqw),0.8125rem)]" : "text-[0.5rem]"}`}>
                         {band}
                       </div>
                     )}
-                    <div className={`mt-1 font-semibold leading-none tabular-nums ${fill ? "text-[clamp(0.75rem,min(23cqh,16cqw),1.125rem)]" : "text-[11px]"}`}>
+                    <div className={`mt-1 font-semibold leading-none tabular-nums ${fill ? "text-[clamp(0.75rem,min(23cqh,16cqw),1.125rem)]" : "text-[0.6875rem]"}`}>
                       {pred.probability.toFixed(1)}%
                     </div>
                   </>
@@ -625,7 +639,7 @@ function PredictionDistribution({ predictions, fill = false }: { predictions: Pr
                   // A named band has no number to lead with, so the name takes the
                   // top line and the probability gets the big type instead.
                   <>
-                    <div className={`break-words font-semibold uppercase leading-tight ${fill ? "text-[clamp(0.6875rem,min(23cqh,11cqw),1rem)]" : "text-[10px]"}`}>
+                    <div className={`break-words font-semibold uppercase leading-tight ${fill ? "text-[clamp(0.6875rem,min(23cqh,11cqw),1rem)]" : "text-[0.625rem]"}`}>
                       {pred.class_name}
                     </div>
                     <div className={`mt-1 font-bold leading-none tabular-nums ${fill ? "text-[clamp(1rem,min(36cqh,18cqw),1.625rem)]" : "text-base"}`}>
@@ -675,14 +689,16 @@ export default function PredictionInfo({ dataUrl, predictions, forecast, task, m
       .sort((a, b) => b.probability - a.probability)
       .slice(0, 3);
 
+    const sectionLabel = task === "image" ? `text-sm ${SECTION_LABEL_STYLE}` : SECTION_LABEL;
+
     return (
       <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
         <ModelHeader task={task} modelName={modelName} dataName={dataName} explainer={bestHeading} optimize={bestOptimize} />
         <div className={`grid min-h-0 flex-1 gap-3 ${task === "text" ? "grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] grid-rows-3" : "grid-cols-3"}`}>
           <section className={`flex min-h-0 min-w-0 flex-col gap-1.5 ${task === "text" ? "col-start-1 row-start-1" : ""}`}>
-            <h3 className={SECTION_LABEL}>Input</h3>
+            <h3 className={sectionLabel}>Input</h3>
             {task === "text" ? (
-              <div className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border bg-gray-50 p-2.5 font-hand font-light text-[22px] leading-snug text-gray-800">
+              <div className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border bg-gray-50 p-2.5 font-hand font-light text-[1.375rem] leading-snug text-gray-800">
                 {textContent ?? "Loading..."}
               </div>
             ) : dataUrl && (
@@ -690,12 +706,12 @@ export default function PredictionInfo({ dataUrl, predictions, forecast, task, m
             )}
           </section>
           <section className={`flex min-h-0 min-w-0 flex-col gap-1.5 border-l border-gray-200 pl-3 ${task === "text" ? "col-start-2 row-span-3 row-start-1" : ""}`}>
-            <h3 className={SECTION_LABEL}>Best Explainer</h3>
+            <h3 className={sectionLabel}>Best Explainer</h3>
             {bestVisualization}
           </section>
           <div className={task === "text" ? "contents" : "grid min-h-0 min-w-0 grid-rows-2 gap-2 border-l border-gray-200 pl-3"}>
             <section className={`flex min-h-0 min-w-0 flex-col gap-1 ${task === "text" ? "col-start-1 row-start-2 border-t border-gray-100 pt-1" : ""}`}>
-              <h3 className={SECTION_LABEL}>Output</h3>
+              <h3 className={sectionLabel}>Output</h3>
               {task === "text" ? (
                 <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto">
                   {!!predictions?.length && <PredictionDistribution predictions={predictions} fill />}
@@ -722,7 +738,7 @@ export default function PredictionInfo({ dataUrl, predictions, forecast, task, m
               )}
             </section>
             <section className={`flex min-h-0 min-w-0 flex-col gap-1 border-t border-gray-100 pt-1 ${task === "text" ? "col-start-1 row-start-3" : ""}`}>
-              <h3 className={SECTION_LABEL}>Evaluation Metrics</h3>
+              <h3 className={sectionLabel}>Evaluation Metrics</h3>
               {bestMetrics}
             </section>
           </div>
@@ -732,12 +748,12 @@ export default function PredictionInfo({ dataUrl, predictions, forecast, task, m
   }
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
+    <div className="flex h-full flex-col rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
       <ModelHeader task={task} modelName={modelName} dataName={dataName} />
-      <div className={`flex gap-4 ${forecast ? "flex-col" : ""}`}>
+      <div className={`flex gap-4 ${forecast ? "min-h-0 flex-1 flex-col" : ""}`}>
         {forecast ? (
-          <div className="w-full rounded-lg border bg-gray-50 p-2">
-            <ForecastChart forecast={forecast} onWindowExplain={onWindowExplain} disabled={windowExplainDisabled} />
+          <div className="min-h-0 w-full flex-1 rounded-lg border bg-gray-50 p-2">
+            <ForecastChart forecast={forecast} onWindowExplain={onWindowExplain} pointSelection={modelName === "moment"} disabled={windowExplainDisabled} />
           </div>
         ) : (
           <div className="flex h-24 w-56 shrink-0 items-center justify-center rounded-lg border bg-gray-50 text-xs text-gray-400">

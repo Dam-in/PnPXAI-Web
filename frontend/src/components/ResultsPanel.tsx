@@ -1,4 +1,5 @@
 "use client";
+import { ECG_RANKING_METRICS, isEcgDiagnosisModel, rankEcgResults } from "@/lib/ecg-diagnosis";
 import { useEffect, useRef, useState } from "react";
 import { ExplainerResult, JobStatus, TaskType } from "@/lib/types";
 import {
@@ -19,74 +20,6 @@ interface Props {
   onResetWeights?: () => void;
   className?: string;
   featuredPredictionPanel?: ResultCardLayout;
-}
-
-// context_labels are "YYYY-MM-DD HH:MM" (backend/tasks/timeseries.py); the explained
-// window may be any chained segment now (a chart window click), not just the first, so
-// this always reflects whichever one `job.forecast.context` actually describes.
-function parseContextLabel(s: string) {
-  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(s);
-  return m ? { yyyy: m[1], mm: m[2], dd: m[3], hh: m[4], mi: m[5] } : null;
-}
-
-function labelToMinutes(p: { yyyy: string; mm: string; dd: string; hh: string; mi: string }): number {
-  return Date.UTC(Number(p.yyyy), Number(p.mm) - 1, Number(p.dd), Number(p.hh), Number(p.mi)) / 60000;
-}
-
-// The end date drops the year when it matches the start's, since a context window is at
-// most a few days long and repeating it just adds noise.
-function formatContextRange(labels: string[] | null | undefined): string | null {
-  if (!labels || labels.length === 0) return null;
-  const start = parseContextLabel(labels[0]);
-  const end = parseContextLabel(labels[labels.length - 1]);
-  if (!start || !end) return `${labels[0]} ~ ${labels[labels.length - 1]}`;
-  const startStr = `${start.yyyy}/${start.mm}/${start.dd} ${start.hh}:${start.mi}`;
-  const endStr = end.yyyy === start.yyyy
-    ? `${end.mm}/${end.dd} ${end.hh}:${end.mi}`
-    : `${end.yyyy}/${end.mm}/${end.dd} ${end.hh}:${end.mi}`;
-  return `${startStr} ~ ${endStr}`;
-}
-
-// "지난 N시간/일/분" -- seq_len (the number of context points) times the sampling
-// interval between them, read off the labels themselves so it's right regardless of
-// the data's actual granularity (hourly, daily, ...).
-function formatContextSpan(labels: string[] | null | undefined): string | null {
-  if (!labels || labels.length < 2) return null;
-  const p0 = parseContextLabel(labels[0]);
-  const p1 = parseContextLabel(labels[1]);
-  if (!p0 || !p1) return null;
-  const stepMin = labelToMinutes(p1) - labelToMinutes(p0);
-  if (stepMin <= 0) return null;
-  const totalMin = stepMin * labels.length;
-  if (totalMin % 60 !== 0) return `지난 ${totalMin}분`;
-  const hours = totalMin / 60;
-  // Beyond ~2 days, "N일" reads better than a large hour count -- but a clean 24h
-  // window (a very common seq_len) should still read as "지난 24시간", not "1일".
-  if (hours % 24 === 0 && hours > 48) return `지난 ${hours / 24}일`;
-  return `지난 ${hours}시간`;
-}
-
-// Small metadata pill for the explained-input date range: set off from the heading
-// with its own border/background so it reads as data, not as part of the title, with
-// tabular-nums keeping the two timestamps aligned.
-function InputRangeBadge({ range, span, className = "" }: { range: string; span?: string | null; className?: string }) {
-  return (
-    <span
-      className={`inline-flex items-center gap-2 rounded-full border border-gray-200 bg-gray-50 px-3 py-1.5 text-gray-600 ${className}`}
-    >
-      <svg className="w-4 h-4 flex-shrink-0 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-      </svg>
-      <span className="font-medium text-gray-500 whitespace-nowrap">Input window:</span>
-      <span className="tabular-nums whitespace-nowrap font-semibold text-gray-800">{range}</span>
-      {span && (
-        <>
-          <span className="text-gray-300">·</span>
-          <span className="whitespace-nowrap text-gray-500">{span}</span>
-        </>
-      )}
-    </span>
-  );
 }
 
 /** Weighted average over the metrics available for the task.
@@ -126,7 +59,7 @@ interface WeightControlsProps {
   metricWeights: Record<string, number>;
   onWeightChange: (metric: string, value: number) => void;
   onResetWeights: () => void;
-  metricDefs: MetricDef[];
+  metricDefs: Pick<MetricDef, "key" | "label">[];
 }
 
 function WeightControls({ metricWeights, onWeightChange, onResetWeights, metricDefs }: WeightControlsProps) {
@@ -160,7 +93,7 @@ function WeightControls({ metricWeights, onWeightChange, onResetWeights, metricD
               onClick={() => { if (!isLast) onWeightChange(key, active ? 0 : 1); }}
               disabled={isLast}
               title={isLast ? "At least one metric required" : undefined}
-              className={`flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition-all ${
+              className={`flex items-center gap-1 text-[0.6875rem] font-semibold px-2.5 py-1 rounded-lg border transition-all ${
                 active
                   ? isLast
                     ? "bg-blue-50 border-blue-200 text-blue-400 cursor-not-allowed"
@@ -196,8 +129,8 @@ function WeightControls({ metricWeights, onWeightChange, onResetWeights, metricD
         {gearOpen && (
           <div className="absolute right-0 top-8 z-30 w-56 bg-white border border-gray-200 rounded-xl shadow-lg p-3">
             <div className="flex items-center justify-between mb-2.5">
-              <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wide">Adjust Weights</span>
-              <button onClick={onResetWeights} className="text-[10px] text-gray-400 hover:text-blue-600 transition-colors">reset</button>
+              <span className="text-[0.625rem] font-semibold text-gray-500 uppercase tracking-wide">Adjust Weights</span>
+              <button onClick={onResetWeights} className="text-[0.625rem] text-gray-400 hover:text-blue-600 transition-colors">reset</button>
             </div>
             <div className="flex flex-col gap-2.5">
               {metricDefs.map(({ key, label }) => {
@@ -206,8 +139,8 @@ function WeightControls({ metricWeights, onWeightChange, onResetWeights, metricD
                 return (
                   <div key={key} className="flex flex-col gap-1">
                     <div className="flex items-center gap-2">
-                      <span className={`text-[11px] flex-1 truncate ${w > 0 ? "text-gray-600" : "text-gray-300"}`}>{label}</span>
-                      <span className={`text-[10px] font-mono tabular-nums w-7 text-right ${w > 0 ? "text-blue-500" : "text-gray-300"}`}>
+                      <span className={`text-[0.6875rem] flex-1 truncate ${w > 0 ? "text-gray-600" : "text-gray-300"}`}>{label}</span>
+                      <span className={`text-[0.625rem] font-mono tabular-nums w-7 text-right ${w > 0 ? "text-blue-500" : "text-gray-300"}`}>
                         {w > 0 ? `${pct}%` : "—"}
                       </span>
                       <div className="flex items-center gap-1">
@@ -270,8 +203,11 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
   const handleResetWeights = onResetWeights ?? (() => {});
 
   // Only the metrics the backend computes for this task can be ranked on or labelled —
-  // text has no MuFidelity, time-series neither MuFidelity nor AbPC.
-  const metricDefs = metricsForTask(task);
+  // ECG forecasts rank methods with metrics computed on waveform groups.
+  const heartRate = job?.heart_rate;
+  const isHeartRate = isEcgDiagnosisModel(job?.model_name);
+  const isGroupedForecast = job?.model_name === "moment" && Boolean(job?.forecast);
+  const metricDefs = isHeartRate ? ECG_RANKING_METRICS : metricsForTask(task);
   const activeMetrics = metricDefs
     .filter(({ key }) => (metricWeights[key] ?? 0) > 0)
     .map(({ key }) => key);
@@ -304,7 +240,9 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
     : [];
 
   const rankedResults = [
-    ...rerank(visibleResults, metricWeights, task).filter((r) => r.status !== "failed"),
+    ...(isHeartRate
+      ? rankEcgResults(visibleResults, metricWeights).filter((result) => !(heartRate && result.rank === 1 && result.wave_attribution))
+      : rerank(visibleResults, metricWeights, task).filter((r) => r.status !== "failed")),
     ...currentPlaceholder,
   ];
 
@@ -313,8 +251,6 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
     : null;
   const candidates = topExplainer ? rankedResults.slice(1) : rankedResults;
 
-  const inputRange = task === "timeseries" ? formatContextRange(job?.forecast?.context_labels) : null;
-  const inputSpan = task === "timeseries" ? formatContextSpan(job?.forecast?.context_labels) : null;
 
   if (expanded) {
     return (
@@ -322,10 +258,9 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
         <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-3 flex items-center justify-between z-10">
           <div className="flex items-center gap-3 min-w-0">
             <h3 className="text-lg font-semibold text-gray-800 flex-shrink-0">
-              Explanation Results
-              <span className="font-normal text-gray-400 ml-1 text-base">(ranked by {rankLabel})</span>
+              {isHeartRate ? "Other Explainers" : "Explanation Results"}
+              {!isHeartRate && <span className="font-normal text-gray-400 ml-1 text-base">(ranked by {rankLabel})</span>}
             </h3>
-            {inputRange && <InputRangeBadge range={inputRange} span={inputSpan} className="text-lg" />}
           </div>
           <div className="flex items-center gap-4">
             <WeightControls
@@ -353,11 +288,11 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
               which needs its own full card height (half a viewport clipped the metrics). */}
           <div
             className={`grid gap-3 ${task === "timeseries" || task === "text" ? "grid-cols-3" : "grid-cols-5"}`}
-            style={{ gridAutoRows: task === "text" ? `${TEXT_CARD_HEIGHT}px` : "calc((100vh - 61px - 48px - 16px) / 2)" }}
+            style={{ gridAutoRows: isGroupedForecast ? "max(27rem, calc((100dvh - 120px) / 2))" : isHeartRate ? "calc(var(--ecg-wave-height) + var(--ecg-result-card-controls-height))" : task === "text" ? `${TEXT_CARD_HEIGHT}px` : "calc((100vh - 61px - 48px - 16px) / 2)" }}
           >
             {rankedResults.map((r, i) => (
               <div key={r.explainer_name} className="animate-card-in h-full" style={{ animationDelay: `${i * 60}ms` }}>
-                <ResultCard result={r} task={task} activeMetrics={activeMetrics} metricWeights={metricWeights} modelName={job?.model_name} dataUrl={job?.original_data_url} isExpanded />
+                <ResultCard result={r} task={task} activeMetrics={activeMetrics} metricWeights={metricWeights} modelName={job?.model_name} dataUrl={job?.original_data_url} heartRate={heartRate} forecast={job?.forecast} isExpanded />
               </div>
             ))}
           </div>
@@ -366,12 +301,13 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
     );
   }
 
-  const cardContainerClass = task === "image" ? "h-[485px] shrink-0" : "min-h-0 flex-1 overflow-y-hidden";
+  const cardContainerClass = isGroupedForecast ? "min-h-[27rem] flex-1 overflow-y-hidden" : isHeartRate ? "min-h-[calc(var(--ecg-wave-height)+var(--ecg-result-card-controls-height))] flex-1 overflow-y-hidden" : task === "image" ? "h-[485px] shrink-0" : "min-h-0 flex-1 overflow-y-hidden";
   // How many cards fit before the strip scrolls horizontally. Text gets 3: a token
   // heatmap needs the width to stay readable, and there is now one metric row per
   // metric under it. Time-series strips are wider still, so they get 2.
   const visibleCards = task === "timeseries" ? 2 : task === "text" ? 3 : 4;
-  const cardWidth = `calc((100% - ${0.75 * (visibleCards - 1)}rem) / ${visibleCards})`;
+  const stripCardWidth = `calc((100% - ${0.75 * (visibleCards - 1)}rem) / ${visibleCards})`;
+  const cardWidth = isHeartRate ? `min(100%, max(16rem, ${stripCardWidth}))` : stripCardWidth;
 
   return (
     <div className={`flex flex-col${className ? ` ${className}` : ""}`}>
@@ -401,9 +337,8 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
         <div className="flex shrink-0 items-center justify-between mb-2">
           <div className="flex items-center gap-2 min-w-0">
             <h3 className="text-base font-semibold text-gray-700 flex-shrink-0">
-              {featuredPredictionPanel ? "Other Explainers" : "Explanation Results"}
+              {featuredPredictionPanel || isHeartRate ? "Other Explainers" : "Explanation Results"}
             </h3>
-            {inputRange && <InputRangeBadge range={inputRange} span={inputSpan} className="text-base" />}
           </div>
           <button
             onClick={() => setExpanded(true)}
@@ -417,8 +352,8 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
         </div>
         <div className={featuredPredictionPanel ? "flex min-h-0 flex-1 gap-3 overflow-x-auto overflow-y-hidden pb-2" : `flex gap-3 overflow-x-auto pb-2 ${cardContainerClass}`}>
           {candidates.map((r, i) => (
-            <div key={r.explainer_name} className="animate-card-in h-full min-w-0 shrink-0" style={{ width: cardWidth, animationDelay: `${i * 60}ms` }}>
-              <ResultCard result={r} task={task} activeMetrics={activeMetrics} metricWeights={metricWeights} modelName={job?.model_name} dataUrl={job?.original_data_url} />
+            <div key={r.explainer_name} className={`animate-card-in min-w-0 shrink-0 ${isGroupedForecast ? "self-stretch" : "h-full"}`} style={{ width: cardWidth, animationDelay: `${i * 60}ms` }}>
+              <ResultCard result={r} task={task} activeMetrics={activeMetrics} metricWeights={metricWeights} modelName={job?.model_name} dataUrl={job?.original_data_url} heartRate={heartRate} forecast={job?.forecast} />
             </div>
           ))}
         </div>

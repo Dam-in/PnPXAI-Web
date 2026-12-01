@@ -11,6 +11,7 @@ interface Props {
 const ALL_METRICS = [
   { value: "average", label: "Average (All)" },
   { value: "mu_fidelity", label: "Faithfulness" },
+  { value: "forecast_fidelity", label: "Faithfulness" },
   { value: "abpc", label: "Correctness" },
   { value: "sensitivity", label: "Robustness" },
   { value: "complexity", label: "Compactness" },
@@ -19,8 +20,8 @@ const ALL_METRICS = [
 export default function RankingMetricSelector({ selected, onSelect, task, disabled }: Props) {
   // Time-series drops both classification-only metrics; text keeps AbPC ("Correctness").
   const excluded = task === "timeseries" ? ["mu_fidelity", "abpc"]
-    : task === "text" ? ["mu_fidelity"]
-    : [];
+    : task === "text" ? ["mu_fidelity", "forecast_fidelity"]
+    : ["forecast_fidelity"];
   const metrics = ALL_METRICS.filter((m) => !excluded.includes(m.value));
 
   return (

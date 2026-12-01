@@ -1,4 +1,5 @@
 "use client";
+import { MULTIVARIATE_ECG_MODEL, UNIVARIATE_ECG_MODEL, rankEcgResults } from "@/lib/ecg-diagnosis";
 import { useEffect, useRef, useState } from "react";
 import { TaskType } from "@/lib/types";
 import { DEFAULT_METRIC_WEIGHTS } from "@/lib/metrics";
@@ -6,6 +7,7 @@ import TaskSelector from "@/components/TaskSelector";
 import ModelDataSelector from "@/components/ModelDataSelector";
 import type { ResultCardLayout } from "@/components/ResultCard";
 import PredictionInfo from "@/components/PredictionInfo";
+import HeartRateOutput from "@/components/HeartRateOutput";
 import ResultsPanel from "@/components/ResultsPanel";
 import ControlBox from "@/components/ControlBox";
 import { useExplainJob } from "@/hooks/useExplainJob";
@@ -93,6 +95,10 @@ export default function Home() {
     const saved = loadState();
     if (!saved) return;
     setTask(saved.task);
+    if (saved.task === "timeseries" && ["moment", "moment-heart-rate", MULTIVARIATE_ECG_MODEL].includes(saved.model)) {
+      setModel(UNIVARIATE_ECG_MODEL);
+      return;
+    }
     setModel(saved.model);
     setExplainers(saved.explainers);
     setArchitectures(saved.architectures ?? []);
@@ -149,7 +155,7 @@ export default function Home() {
   const handleTaskChange = (t: TaskType | "") => {
     if (t === task) return;
     setTask(t as TaskType | "");
-    setModel("");
+    setModel(t === "timeseries" ? UNIVARIATE_ECG_MODEL : "");
     setInputData(null);
     setDataName(null);
     resetAll();
@@ -217,14 +223,21 @@ export default function Home() {
   // re-detects them, since the model and task haven't changed.
   // `null` means "no particular window" -- the Reset button -- which re-runs the default
   // and brings the whole chain back on the chart.
-  const handleWindowExplain = (windowIndex: number | null) => {
+  const handleWindowExplain = (windowIndex: number | null, step?: number) => {
     const names = job?.explainer_names ?? explainers;
     if (!task || !model || !inputData || busy || names.length === 0) return;
     startJob(task, inputData, model, names, job?.ranking_metric ?? "average", dataName ?? undefined,
-             windowIndex ?? undefined);
+             windowIndex ?? undefined, false, step);
   };
 
   const busy = loading || starting;
+  const hasTimeSeriesOutput = job?.task === "timeseries" && Boolean(job.heart_rate || job.forecast || job.predictions);
+  const topEcgResult = job?.heart_rate
+    ? rankEcgResults(job.results.filter((result) =>
+      result.status === "completed" && result.wave_attribution && !hiddenExplainers.includes(result.explainer_name),
+    ), metricWeights).find((result) => result.rank === 1)
+    : undefined;
+  const groupedForecast = job?.model_name === "moment" && Boolean(job.forecast);
 
   const renderPredictionPanel: ResultCardLayout = ({ visualization, heading, optimize, metrics }) => (job?.predictions || job?.forecast) ? (
     <PredictionInfo
@@ -244,8 +257,8 @@ export default function Home() {
   ) : null;
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden">
-      <NavBar />
+    <div className="explanation-page flex h-dvh flex-col overflow-hidden">
+      <NavBar contentClassName="explanation-width px-4 min-[1100px]:px-0" />
       {hpoChoice && (
         <HpoChoiceModal
           estimateSeconds={hpoChoice.estimate}
@@ -259,10 +272,10 @@ export default function Home() {
         onHide={() => setShowArchToast(false)}
       />
 
-      <main className="flex-1 overflow-hidden max-w-[1600px] w-full mx-auto px-6 py-6">
-        <div className="flex gap-6 h-full items-stretch">
+      <main className={`explanation-width mx-auto flex min-h-0 flex-1 overflow-y-auto px-4 pt-4 md:overflow-hidden md:pt-6 min-[1100px]:px-0 ${groupedForecast ? "pb-2" : "pb-6"}`}>
+        <div className="flex min-w-0 flex-1 flex-col items-stretch gap-4 md:h-full md:flex-row md:gap-6">
           {/* Left Panel */}
-          <div className="flex min-h-0 w-80 shrink-0 flex-col gap-2 overflow-y-auto">
+          <div className="flex shrink-0 flex-col gap-2 md:min-h-0 md:w-[clamp(15rem,22%,22rem)] md:overflow-y-auto">
             <TaskSelector selected={task} onSelect={handleTaskChange} disabled={busy} />
             <ModelDataSelector
               task={task}
@@ -307,11 +320,11 @@ export default function Home() {
                     <svg className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 3H5a2 2 0 00-2 2v4m6-6h10a2 2 0 012 2v4M9 3v18m0 0h10a2 2 0 002-2v-4M9 21H5a2 2 0 01-2-2v-4m0 0h18" />
                     </svg>
-                    <span className="text-[10px] font-bold text-blue-600 uppercase tracking-wide">Detected Architecture</span>
+                    <span className="text-[0.625rem] font-bold text-blue-600 uppercase tracking-wide">Detected Architecture</span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {architectures.map((arch) => (
-                      <span key={arch} className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border shadow-sm ${ARCH_COLORS[arch] ?? "bg-gray-100 text-gray-600 border-gray-200"}`}>
+                      <span key={arch} className={`text-[0.6875rem] font-semibold px-2.5 py-1 rounded-lg border shadow-sm ${ARCH_COLORS[arch] ?? "bg-gray-100 text-gray-600 border-gray-200"}`}>
                         {arch}
                       </span>
                     ))}
@@ -336,6 +349,7 @@ export default function Home() {
                 onToggleHidden={toggleHidden}
                 onSetAllHidden={(hidden) => setHiddenExplainers(hidden ? [...(job?.explainer_names ?? explainers)] : [])}
                 task={task as TaskType}
+                modelName={model}
                 metricWeights={metricWeights}
                 onWeightChange={handleWeightChange}
                 onResetWeights={handleResetWeights}
@@ -344,10 +358,20 @@ export default function Home() {
           </div>
 
           {/* Right Panel */}
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden">
+          <div className={`flex min-w-0 flex-1 flex-col gap-4 md:min-h-0 ${job?.heart_rate ? "ecg-results-layout" : ""} ${job || loading ? "min-h-[42rem]" : "min-h-0"} ${hasTimeSeriesOutput ? "overflow-y-auto" : "overflow-hidden"}`}>
             {!job && !loading && <WelcomePanel />}
 
-            {job?.task === "timeseries" && renderPredictionPanel({ visualization: null, heading: null, optimize: null, metrics: null })}
+            {job?.heart_rate && (
+              <div className="ecg-overview-panel w-full min-w-0">
+                <HeartRateOutput key={job.job_id} data={job.heart_rate} modelName={job.model_name} topResult={topEcgResult} />
+              </div>
+            )}
+
+            {hasTimeSeriesOutput && !job.heart_rate && (
+              <div className="min-h-[300px] w-full min-w-0 flex-[2_0_0px]">
+                {renderPredictionPanel({ visualization: null, heading: null, optimize: null, metrics: null })}
+              </div>
+            )}
 
             {(job || loading) && (
               <ResultsPanel
@@ -361,7 +385,7 @@ export default function Home() {
                 onWeightChange={handleWeightChange}
                 onResetWeights={handleResetWeights}
                 featuredPredictionPanel={job && job.task !== "timeseries" && job.predictions ? renderPredictionPanel : undefined}
-                className="flex-1 min-h-0"
+                className={job?.heart_rate ? "ecg-explanations-panel" : hasTimeSeriesOutput ? "min-h-[340px] flex-[3_0_0px]" : "flex-1 min-h-0"}
               />
             )}
           </div>
