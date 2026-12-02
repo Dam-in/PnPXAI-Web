@@ -312,7 +312,7 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
   return (
     <div className={`flex flex-col${className ? ` ${className}` : ""}`}>
       {featuredPredictionPanel && (
-        <div className={`mb-3 min-h-0 ${task === "text" ? "flex-[1.2]" : "flex-[1.1]"}`}>
+        <div className={`mb-3 min-h-0 ${task === "text" ? "flex-[0.8]" : "flex-[1.1]"}`}>
           {topExplainer ? (
             <ResultCard
               key={topExplainer.explainer_name}
@@ -333,7 +333,7 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
         </div>
       )}
       <ProgressIndicator job={job} loading={loading} />
-      <section className={featuredPredictionPanel ? "flex min-h-0 min-w-0 flex-1 flex-col rounded-xl border border-gray-200 bg-white p-3 shadow-sm" : "flex min-h-0 flex-1 flex-col"}>
+      <section className={`flex min-h-0 min-w-0 flex-col ${featuredPredictionPanel ? `rounded-xl border border-gray-200 bg-white p-3 shadow-sm ${task === "text" ? "flex-[1.2]" : "flex-1"}` : "flex-1"}`}>
         <div className="flex shrink-0 items-center justify-between mb-2">
           <div className="flex items-center gap-2 min-w-0">
             <h3 className="text-base font-semibold text-gray-700 flex-shrink-0">
