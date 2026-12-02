@@ -1,6 +1,6 @@
 # XAI Demo Platform
 
-Interactive explanations for image classification, text classification, and ECG time-series classification.
+Interactive explanations for image classification, text classification, and time-series classification.
 
 ## Quick Start
 
