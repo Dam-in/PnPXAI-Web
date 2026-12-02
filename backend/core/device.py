@@ -2,7 +2,7 @@
 
 Device priority:
   1. $PNPXAI_DEVICE  (e.g. "cuda", "cuda:1", "cpu") — explicit override
-  2. cuda if available, else cpu
+  2. CUDA device with the most currently free VRAM, else cpu
 
 Models are moved onto the device on every `load_model` (a no-op when already there)
 and tracked here. When the last in-flight job finishes, the tracked models are moved
@@ -38,8 +38,17 @@ def get_device() -> torch.device:
         env = os.environ.get("PNPXAI_DEVICE")
         if env:
             _device = torch.device(env)
+        elif torch.cuda.is_available():
+            # The machine may host other GPU workloads. Defaulting to cuda:0 can fail
+            # even when another visible GPU is idle, so choose the device with the most
+            # free memory once per backend process. An explicit PNPXAI_DEVICE still wins.
+            try:
+                free_by_device = [torch.cuda.mem_get_info(i)[0] for i in range(torch.cuda.device_count())]
+                _device = torch.device(f"cuda:{max(range(len(free_by_device)), key=free_by_device.__getitem__)}")
+            except Exception:
+                _device = torch.device("cuda")
         else:
-            _device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+            _device = torch.device("cpu")
     return _device
 
 
