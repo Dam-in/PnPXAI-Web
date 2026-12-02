@@ -124,7 +124,10 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
 
   const hasEcgAttribution = Boolean(isCompleted && heartRate && result.wave_attribution);
   const visualization = (
-    <div className={`relative ${task === "image" ? "min-h-0 flex-1 bg-white" : "min-h-0 flex-1 bg-gray-50"}`}>
+    <div
+      data-featured-visualization={task === "image" || task === "text" ? "true" : undefined}
+      className={`relative ${task === "image" ? "min-h-0 flex-1 bg-white" : "min-h-0 flex-1 bg-gray-50"}`}
+    >
       {!heartRate && rankBadge && <div className="absolute left-2 top-2 z-10">{rankBadge}</div>}
       {isCompleted && heartRate && result.wave_attribution && (
         <ECGAttributionCard data={heartRate} attribution={result.wave_attribution} method={result.explainer_name} />

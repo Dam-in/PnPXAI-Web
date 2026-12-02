@@ -1,6 +1,6 @@
 "use client";
 import { ECG_RANKING_METRICS, isEcgDiagnosisModel, rankEcgResults } from "@/lib/ecg-diagnosis";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ExplainerResult, JobStatus, TaskType } from "@/lib/types";
 import {
   DEFAULT_METRIC_WEIGHTS, MetricDef, getMetricValues, metricsForTask,
@@ -312,9 +312,72 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
     ? `timeseries-explainer-strip ${cardContainerClass}`
     : `flex gap-3 overflow-x-auto pb-2 ${cardContainerClass}`;
   const equalFeaturedLayout = (task === "text" || task === "image") && Boolean(featuredPredictionPanel);
+  const featuredLayoutRef = useRef<HTMLDivElement>(null);
+  const [featuredRowOffset, setFeaturedRowOffset] = useState(0);
+  const featuredRowOffsetRef = useRef(0);
+
+  useLayoutEffect(() => {
+    const root = featuredLayoutRef.current;
+    if (!equalFeaturedLayout || !root) {
+      featuredRowOffsetRef.current = 0;
+      setFeaturedRowOffset(0);
+      return;
+    }
+
+    let frame = 0;
+    const measure = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const visualizations = root.querySelectorAll<HTMLElement>("[data-featured-visualization]");
+        if (visualizations.length < 2) return;
+        const topHeight = visualizations[0].getBoundingClientRect().height;
+        const bottomHeight = visualizations[1].getBoundingClientRect().height;
+        if (topHeight <= 0 || bottomHeight <= 0) return;
+        // Moving half the measured difference from one row to the other makes the
+        // visualization areas converge to the same height, regardless of headers,
+        // metric rows, responsive text wrapping, or viewport size.
+        const adjustment = (bottomHeight - topHeight) / 2;
+        const nextOffset = Math.max(-160, Math.min(160, featuredRowOffsetRef.current + adjustment));
+        if (Math.abs(featuredRowOffsetRef.current - nextOffset) < 0.5) return;
+        featuredRowOffsetRef.current = nextOffset;
+        setFeaturedRowOffset(nextOffset);
+      });
+    };
+
+    const resizeObserver = new ResizeObserver(measure);
+    resizeObserver.observe(root);
+    const observeVisualizationNodes = () => {
+      root.querySelectorAll<HTMLElement>("[data-featured-visualization]").forEach((node) => resizeObserver.observe(node));
+      measure();
+    };
+    const mutationObserver = new MutationObserver(observeVisualizationNodes);
+    mutationObserver.observe(root, { childList: true, subtree: true });
+    observeVisualizationNodes();
+
+    return () => {
+      cancelAnimationFrame(frame);
+      mutationObserver.disconnect();
+      resizeObserver.disconnect();
+    };
+  }, [equalFeaturedLayout, task, results.length, hiddenExplainers.length]);
+
+  // Image and Text have a model header and a section label above the featured
+  // visualization. Other Explainers has its own title plus each card's heading and
+  // metric grid below the visualization. The measured offset compensates for this
+  // chrome and adapts to the actual content and viewport.
+  const featuredGridStyle = task === "image" || task === "text"
+    ? {
+        gridTemplateRows:
+          `minmax(0, calc((100% - 0.75rem) / 2 + ${featuredRowOffset}px)) minmax(0, calc((100% - 0.75rem) / 2 - ${featuredRowOffset}px))`,
+      }
+    : undefined;
 
   return (
-    <div className={`min-w-0 w-full ${equalFeaturedLayout ? "grid min-h-0 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-y-3" : "flex flex-col"}${className ? ` ${className}` : ""}`}>
+    <div
+      ref={featuredLayoutRef}
+      className={`min-w-0 w-full ${equalFeaturedLayout ? "grid min-h-0 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-y-3" : "flex flex-col"}${className ? ` ${className}` : ""}`}
+      style={featuredGridStyle}
+    >
       {featuredPredictionPanel && (
         <div className={`min-h-0 ${equalFeaturedLayout ? "" : `mb-3 ${task === "text" ? "flex-[1.2]" : "flex-[1.1]"}`}`}>
           {topExplainer ? (
