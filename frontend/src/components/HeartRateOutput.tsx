@@ -200,7 +200,7 @@ function ECGWaveBars({ attribution, method, compact = false }: {
     ? "Signed sensitivity to higher ECG voltage"
     : method === "GradientXInput" ? "Signed gradient × input" : "Signed contribution relative to the smoothed ECG";
   return (
-    <div className={`flex min-h-0 flex-col ${compact ? "gap-0.5" : "ecg-overview-wave-bars flex-1 justify-evenly gap-1"}`}>
+    <div className={`flex min-h-0 flex-col ${compact ? "gap-0" : "ecg-overview-wave-bars flex-1 justify-evenly gap-1"}`}>
       <div className="ecg-wave-directions flex shrink-0 flex-wrap justify-between gap-x-2 text-sm font-semibold text-slate-700" title={methodNote}>
         {unsigned ? <span>Gradient variance</span> : (
           <>
@@ -213,9 +213,9 @@ function ECGWaveBars({ attribution, method, compact = false }: {
         const value = attribution.groups[wave] ?? 0;
         const width = Math.abs(value) / extent * (unsigned ? 100 : 48);
         return (
-          <div key={wave} className="grid shrink-0 grid-cols-[3rem_minmax(0,1fr)_3.5rem] items-center gap-2 px-1 text-left text-xs">
+          <div key={wave} className={`grid shrink-0 grid-cols-[3rem_minmax(0,1fr)_3.5rem] items-center ${compact ? "gap-x-1 px-0 text-[0.625rem] leading-3" : "gap-2 px-1 text-left text-xs"}`}>
             <span>{wave}</span>
-            <span className={`relative ${compact ? "h-2.5" : "h-4"}`}>
+            <span className={`relative ${compact ? "h-2" : "h-4"}`}>
               {!unsigned && <span className="absolute inset-y-0 left-1/2 w-px bg-slate-300" />}
               <span
                 className={`absolute inset-y-0.5 rounded-sm ${unsigned ? "bg-amber-800" : value >= 0 ? "bg-red-600" : "bg-blue-600"}`}
@@ -241,8 +241,8 @@ export function ECGAttributionCard({ data, attribution, method }: {
   method: string;
 }) {
   return (
-    <div className="flex flex-col gap-1 px-3 pb-2 pt-0.5">
-      <div className="flex h-[var(--ecg-wave-height)] shrink-0">
+    <div className="flex h-full min-h-0 flex-col gap-1 px-3 pb-2 pt-0.5">
+      <div className="flex min-h-[4rem] min-w-0 flex-1">
         <InteractiveECGTrace data={data} attribution={attribution} unsigned={method === "VarGrad"} />
       </div>
       <ECGWaveBars attribution={attribution} method={method} compact />
@@ -256,7 +256,7 @@ export default function HeartRateOutput({ data, modelName, topResult }: { data: 
   const isUnivariate = modelName === UNIVARIATE_ECG_MODEL;
 
   return (
-    <section aria-label="ECG classification" className="flex h-full min-h-0 flex-col rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
+    <section aria-label="ECG classification" className="flex h-full min-h-0 flex-col rounded-xl border-2 border-[#6519AC] bg-white px-4 py-3 shadow-[0_3px_14px_rgba(101,25,172,0.10)]">
       <div className="ecg-overview-model">
         <ModelHeader
           task="timeseries"
@@ -277,7 +277,7 @@ export default function HeartRateOutput({ data, modelName, topResult }: { data: 
               </p>
             </div>
           </div>
-          <div className="ecg-overview-trace flex h-[var(--ecg-wave-height)] shrink-0 rounded-lg bg-gray-50 ring-1 ring-inset ring-gray-200">
+          <div className="ecg-overview-trace flex h-[var(--ecg-top-wave-height,var(--ecg-wave-height))] shrink-0 rounded-lg bg-gray-50 ring-1 ring-inset ring-gray-200">
             <InteractiveECGTrace data={data} attribution={topResult?.wave_attribution ?? undefined} unsigned={topResult?.explainer_name === "VarGrad"} />
           </div>
         </div>

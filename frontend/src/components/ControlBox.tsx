@@ -20,7 +20,7 @@ interface Props {
 }
 
 const STATUS_STYLES: Record<string, { block: string; dot: string }> = {
-  completed:     { block: "border-green-300 bg-green-50 text-green-700",  dot: "bg-green-500" },
+  completed:     { block: "border-purple-200 bg-purple-50 text-purple-700",  dot: "bg-purple-500" },
   running:       { block: "border-blue-300 bg-blue-50 text-blue-700",    dot: "bg-blue-500 animate-pulse" },
   pending:       { block: "border-gray-200 bg-gray-50 text-gray-500",    dot: "bg-gray-300" },
   failed:        { block: "border-red-200 bg-red-50 text-red-500",       dot: "bg-red-400" },
@@ -35,7 +35,7 @@ export default function ControlBox({
   // Only the metrics the backend computes for this task get a toggle and a weight
   // control. ECG forecasting uses its waveform-group faithfulness metric.
   const isEcg = isEcgDiagnosisModel(job?.model_name ?? modelName);
-  const twoColumnMetrics = task === "image" || isEcg;
+  const twoColumnMetrics = task === "image" || task === "text" || isEcg;
   const metricLabels = isEcg ? ECG_RANKING_METRICS : metricsForTask(task ?? "");
 
   const resultMap = new Map<string, ExplainerResult>();
@@ -124,7 +124,7 @@ export default function ControlBox({
             <button
               onClick={() => setGearOpen((o) => !o)}
               className={`w-5 h-5 flex items-center justify-center rounded transition-colors ${
-                gearOpen ? "text-blue-500 bg-blue-50" : "text-gray-400 hover:text-blue-500 hover:bg-gray-100"
+                gearOpen ? "text-purple-600 bg-purple-50" : "text-gray-400 hover:text-purple-600 hover:bg-purple-50"
               }`}
               title="Adjust weights"
             >
@@ -142,7 +142,7 @@ export default function ControlBox({
                   <span className="text-[0.625rem] font-semibold text-gray-500 uppercase tracking-wide">Adjust Weights</span>
                   <button
                     onClick={onResetWeights}
-                    className="text-[0.625rem] text-gray-400 hover:text-blue-600 transition-colors"
+                    className="text-[0.625rem] text-gray-400 hover:text-purple-700 transition-colors"
                   >
                     reset
                   </button>
@@ -161,7 +161,7 @@ export default function ControlBox({
                               <span className={`text-sm flex-1 truncate ${w > 0 ? "text-gray-600" : "text-gray-300"}`}>
                                 {label}
                               </span>
-                              <span className={`text-xs font-mono tabular-nums w-7 text-right ${w > 0 ? "text-blue-500" : "text-gray-300"}`}>
+                              <span className={`text-xs font-mono tabular-nums w-7 text-right ${w > 0 ? "text-purple-600" : "text-gray-300"}`}>
                                 {w > 0 ? `${pct}%` : "—"}
                               </span>
                               <div className="flex items-center gap-1">
@@ -189,7 +189,7 @@ export default function ControlBox({
                                       if (e.key === "Enter") (e.target as HTMLInputElement).blur();
                                       if (e.key === "Escape") setEditingKey(null);
                                     }}
-                                    className="w-8 text-center text-xs font-mono border border-blue-300 rounded outline-none bg-white text-gray-800"
+                                    className="w-8 text-center text-xs font-mono border border-purple-300 rounded outline-none bg-white text-gray-800"
                                   />
                                 ) : (
                                   <span
@@ -208,7 +208,7 @@ export default function ControlBox({
                             {/* proportion bar */}
                             <div className="h-1 rounded-full bg-gray-100 overflow-hidden">
                               <div
-                                className="h-full rounded-full bg-blue-300 transition-all duration-300"
+                                className="h-full rounded-full bg-purple-300 transition-all duration-300"
                                 style={{ width: `${pct}%` }}
                               />
                             </div>
@@ -244,9 +244,9 @@ export default function ControlBox({
                     className={`flex min-w-0 items-center justify-center gap-0.5 py-1.5 rounded-lg border font-semibold transition-all ${twoColumnMetrics ? "text-xs" : "text-[0.6875rem]"} ${
                       active
                         ? isLast
-                          ? "bg-blue-50 border-blue-200 text-blue-400 cursor-not-allowed"
-                          : "bg-blue-50 border-blue-300 text-blue-600"
-                        : "bg-white border-gray-200 text-gray-400 hover:border-blue-200 hover:text-blue-400"
+                          ? "bg-purple-50 border-purple-200 text-purple-400 cursor-not-allowed"
+                          : "bg-purple-50 border-purple-300 text-purple-700"
+                        : "bg-white border-gray-200 text-gray-400 hover:border-purple-200 hover:text-purple-500"
                     }`}
                   >
                     {label}

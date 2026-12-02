@@ -20,6 +20,23 @@ html:has(.explanation-page) {
   }
 }
 
+.timeseries-results-layout {
+  gap: 1rem;
+}
+
+.timeseries-explainer-strip {
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  flex: 1 1 0%;
+  gap: 0.75rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 0.5rem;
+  box-sizing: border-box;
+}
+
 .ecg-results-layout {
   --ecg-panel-gap: 1rem;
   --ecg-top-controls-height: 29rem;
@@ -40,30 +57,31 @@ html:has(.explanation-page) {
 }
 
 @media (min-width: 1024px) {
+  .timeseries-results-layout {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 1rem;
+  }
+
   .ecg-results-layout {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
     container-type: size;
+    --ecg-panel-height: calc((100cqh - var(--ecg-panel-gap)) / 2);
     --ecg-top-controls-height: clamp(5rem, 16dvh, 9.375rem);
-    --ecg-result-card-controls-height: clamp(10rem, 27dvh, 17.375rem);
-    --ecg-wave-height: max(
-      3.375rem,
-      calc((100cqh - var(--ecg-top-controls-height) - var(--ecg-results-controls-height) - var(--ecg-panel-gap)) / 2)
-    );
+    --ecg-result-card-controls-height: clamp(6rem, 15dvh, 9rem);
+    --ecg-results-controls-height: calc(var(--ecg-result-card-controls-height) + 3rem);
+    --ecg-top-wave-height: max(3.375rem, calc(var(--ecg-panel-height) - var(--ecg-top-controls-height)));
+    --ecg-wave-height: max(3.375rem, calc(var(--ecg-panel-height) - var(--ecg-results-controls-height)));
+  }
+
+  .ecg-overview-panel,
+  .ecg-explanations-panel {
+    height: 100%;
+    min-height: 0;
   }
 }
 
-@media (min-width: 1280px) {
-  .ecg-results-layout {
-    --ecg-top-controls-height: clamp(5rem, 16dvh, 9.375rem);
-    --ecg-result-card-controls-height: clamp(10rem, 27dvh, 16.875rem);
-  }
-}
-
-@media (min-width: 1280px) and (min-height: 850px) {
-  .ecg-results-layout {
-    --ecg-top-controls-height: clamp(5rem, 13dvh, 7.625rem);
-    --ecg-result-card-controls-height: 16.875rem;
-  }
-}
 
 @media (min-width: 1024px) and (max-height: 849px) {
   .ecg-overview-model > div {

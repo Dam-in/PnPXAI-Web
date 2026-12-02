@@ -258,7 +258,7 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
         <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-3 flex items-center justify-between z-10">
           <div className="flex items-center gap-3 min-w-0">
             <h3 className="text-lg font-semibold text-gray-800 flex-shrink-0">
-              {isHeartRate ? "Other Explainers" : "Explanation Results"}
+              {isHeartRate ? "OTHER EXPLAINERS" : "Explanation Results"}
               {!isHeartRate && <span className="font-normal text-gray-400 ml-1 text-base">(ranked by {rankLabel})</span>}
             </h3>
           </div>
@@ -301,19 +301,22 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
     );
   }
 
-  const cardContainerClass = isGroupedForecast ? "min-h-[27rem] flex-1 overflow-y-hidden" : isHeartRate ? "min-h-[calc(var(--ecg-wave-height)+var(--ecg-result-card-controls-height))] flex-1 overflow-y-hidden" : task === "image" ? "h-[485px] shrink-0" : "min-h-0 flex-1 overflow-y-hidden";
+  const cardContainerClass = isGroupedForecast ? "min-h-[27rem] flex-1 overflow-y-hidden" : isHeartRate ? "min-h-[calc(var(--ecg-wave-height)+var(--ecg-result-card-controls-height))] flex-1 overflow-y-hidden" : task === "image" ? "min-h-0 flex-1 overflow-y-hidden" : "min-h-0 flex-1 overflow-y-hidden";
   // How many cards fit before the strip scrolls horizontally. Text gets 3: a token
   // heatmap needs the width to stay readable, and there is now one metric row per
   // metric under it. Time-series strips are wider still, so they get 2.
   const visibleCards = task === "timeseries" ? 2 : task === "text" ? 3 : 4;
   const stripCardWidth = `calc((100% - ${0.75 * (visibleCards - 1)}rem) / ${visibleCards})`;
   const cardWidth = isHeartRate ? `min(100%, max(16rem, ${stripCardWidth}))` : stripCardWidth;
-  const textFeaturedLayout = task === "text" && Boolean(featuredPredictionPanel);
+  const resultStripClass = task === "timeseries"
+    ? `timeseries-explainer-strip ${cardContainerClass}`
+    : `flex gap-3 overflow-x-auto pb-2 ${cardContainerClass}`;
+  const equalFeaturedLayout = (task === "text" || task === "image") && Boolean(featuredPredictionPanel);
 
   return (
-    <div className={`${textFeaturedLayout ? "grid min-h-0 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-y-3" : "flex flex-col"}${className ? ` ${className}` : ""}`}>
+    <div className={`min-w-0 w-full ${equalFeaturedLayout ? "grid min-h-0 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-y-3" : "flex flex-col"}${className ? ` ${className}` : ""}`}>
       {featuredPredictionPanel && (
-        <div className={`min-h-0 ${textFeaturedLayout ? "" : `mb-3 ${task === "text" ? "flex-[1.2]" : "flex-[1.1]"}`}`}>
+        <div className={`min-h-0 ${equalFeaturedLayout ? "" : `mb-3 ${task === "text" ? "flex-[1.2]" : "flex-[1.1]"}`}`}>
           {topExplainer ? (
             <ResultCard
               key={topExplainer.explainer_name}
@@ -334,11 +337,11 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
         </div>
       )}
       <ProgressIndicator job={job} loading={loading} />
-      <section className={`flex min-h-0 min-w-0 flex-col ${featuredPredictionPanel ? `rounded-xl border border-gray-200 bg-white p-3 shadow-sm ${textFeaturedLayout ? "" : "flex-1"}` : "flex-1"}`}>
+      <section className={`flex min-h-0 min-w-0 flex-col ${featuredPredictionPanel ? `rounded-xl border border-gray-200 bg-white p-3 shadow-sm ${equalFeaturedLayout ? "" : "flex-1"}` : "flex-1"}`}>
         <div className="flex shrink-0 items-center justify-between mb-2">
           <div className="flex items-center gap-2 min-w-0">
             <h3 className="text-base font-semibold text-gray-700 flex-shrink-0">
-              {featuredPredictionPanel || isHeartRate ? "Other Explainers" : "Explanation Results"}
+              {featuredPredictionPanel || isHeartRate ? "OTHER EXPLAINERS" : "Explanation Results"}
             </h3>
           </div>
           <button
@@ -351,9 +354,12 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
             Expand ({rankedResults.length})
           </button>
         </div>
-        <div className={featuredPredictionPanel ? "flex min-h-0 flex-1 gap-3 overflow-x-auto overflow-y-hidden pb-2" : `flex gap-3 overflow-x-auto pb-2 ${cardContainerClass}`}>
+        <div className={featuredPredictionPanel ? "flex min-h-0 flex-1 gap-3 overflow-x-auto overflow-y-hidden pb-2" : resultStripClass}>
           {candidates.map((r, i) => (
-            <div key={r.explainer_name} className={`animate-card-in min-w-0 shrink-0 ${isGroupedForecast ? "self-stretch" : "h-full"}`} style={{ width: cardWidth, animationDelay: `${i * 60}ms` }}>
+            <div key={r.explainer_name} className={`animate-card-in min-w-0 ${task === "timeseries" ? "h-full" : `shrink-0 ${isGroupedForecast ? "self-stretch" : "h-full"}`}`} style={{
+              ...(task === "timeseries" ? { flex: "0 0 calc((100% - 0.75rem) / 2)" } : { width: cardWidth }),
+              animationDelay: `${i * 60}ms`,
+            }}>
               <ResultCard result={r} task={task} activeMetrics={activeMetrics} metricWeights={metricWeights} modelName={job?.model_name} dataUrl={job?.original_data_url} heartRate={heartRate} forecast={job?.forecast} />
             </div>
           ))}

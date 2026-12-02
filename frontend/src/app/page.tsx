@@ -32,16 +32,6 @@ function WelcomePanel() {
   );
 }
 
-const ARCH_COLORS: Record<string, string> = {
-  Linear: "bg-sky-100 text-sky-700 border-sky-200",
-  Convolution: "bg-violet-100 text-violet-700 border-violet-200",
-  Attention: "bg-rose-100 text-rose-700 border-rose-200",
-  RNN: "bg-teal-100 text-teal-700 border-teal-200",
-  LSTM: "bg-teal-100 text-teal-700 border-teal-200",
-  Embedding: "bg-orange-100 text-orange-700 border-orange-200",
-  Pool: "bg-gray-100 text-gray-600 border-gray-200",
-};
-
 // Per-metric ranking weights live in lib/metrics.ts, so the metric set stays in one place.
 const DEFAULT_WEIGHTS = DEFAULT_METRIC_WEIGHTS;
 const SS_KEY = "analysis_state";
@@ -81,6 +71,7 @@ export default function Home() {
   // covers the /explainers + /recommend round-trip so the button reacts immediately
   // instead of appearing dead while detection runs.
   const [starting, setStarting] = useState(false);
+  const [setupError, setSetupError] = useState<string | null>(null);
   const { job, loading, error, startJob, attachToJob, reset, cancelJob } = useExplainJob();
   // Open while a user's own image waits for the default-vs-HPO choice; holds the HPO
   // time estimate (undefined while it loads, null when unknown).
@@ -147,6 +138,7 @@ export default function Home() {
     );
 
   const resetAll = () => {
+    setSetupError(null);
     setExplainers([]);
     setArchitectures([]);
     reset();
@@ -166,17 +158,24 @@ export default function Home() {
   // choice; time-series uses defaults.
   const handleExplain = async () => {
     if (!task || !model || !inputData) return;
+    setSetupError(null);
     if (task === "timeseries") return runExplain(false);
     if (dataName) return runExplain(true);
 
     setHpoChoice({ estimate: undefined });
     try {
       const res = await fetch(`/api/explainers?task=${task}&model=${encodeURIComponent(model)}`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new Error(body?.detail || `Could not load explainers (${res.status})`);
+      }
       const names = ((await res.json()) as { name: string }[]).map((e) => e.name);
+      if (names.length === 0) throw new Error("No compatible explainers were found for this model.");
       const estimate = await getHpoEstimate(task, model, names);
       setHpoChoice((prev) => (prev ? { estimate } : prev));
-    } catch {
-      setHpoChoice((prev) => (prev ? { estimate: null } : prev));
+    } catch (e) {
+      setHpoChoice(null);
+      setSetupError(e instanceof Error ? e.message : "Could not prepare the explanation.");
     }
   };
 
@@ -188,6 +187,7 @@ export default function Home() {
   const runExplain = async (useHpo: boolean) => {
     if (!task || !model || !inputData) return;
     setStarting(true);
+    setSetupError(null);
     resetAll();
     // Fetch available explainers and architecture info in parallel
     try {
@@ -196,7 +196,12 @@ export default function Home() {
         .then((res) => res.ok ? res.json() : null)
         .catch(() => null);
       const explainersRes = await fetch(`/api/explainers?${params}`);
+      if (!explainersRes.ok) {
+        const body = await explainersRes.json().catch(() => null);
+        throw new Error(body?.detail || `Could not load explainers (${explainersRes.status})`);
+      }
       const explainerList: { name: string }[] = await explainersRes.json();
+      if (explainerList.length === 0) throw new Error("No compatible explainers were found for this model.");
       const allNames = explainerList.map((e) => e.name);
       setExplainers(allNames);
       startJob(task, inputData, model, allNames, "average", dataName ?? undefined, undefined, useHpo);
@@ -206,8 +211,8 @@ export default function Home() {
         setArchitectures(archData.detected_architectures);
         setShowArchToast(true);
       }
-    } catch {
-      // fallback: start with empty explainer list (backend decides)
+    } catch (e) {
+      setSetupError(e instanceof Error ? e.message : "Could not start the explanation.");
     } finally {
       setStarting(false);
     }
@@ -302,7 +307,7 @@ export default function Home() {
                 <button
                   onClick={handleExplain}
                   disabled={!task || !model || !inputData || busy}
-                  className="w-full py-1.5 text-sm rounded-lg font-semibold text-white bg-blue-500 border-2 border-blue-500 hover:bg-blue-100 hover:border-blue-500 disabled:border-gray-200 disabled:text-gray-400 disabled:bg-white disabled:cursor-not-allowed transition-all flex items-center justify-center gap-1.5"
+                  className="w-full py-1.5 text-sm rounded-lg font-semibold text-white bg-gradient-to-r from-[#2587E8] to-[#6519AC] border-2 border-transparent hover:from-[#1978D5] hover:to-[#571297] disabled:border-gray-200 disabled:text-gray-400 disabled:bg-none disabled:bg-gray-100 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-1.5"
                 >
                   <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
@@ -316,16 +321,16 @@ export default function Home() {
               )}
 
               {architectures.length > 0 && (
-                <div className="rounded-xl border border-blue-100 bg-gradient-to-br from-blue-50 to-indigo-50 p-3">
+                <div className="rounded-xl border border-gray-200 bg-gray-50 p-3">
                   <div className="flex items-center gap-1.5 mb-2">
-                    <svg className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <svg className="w-3.5 h-3.5 text-gray-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 3H5a2 2 0 00-2 2v4m6-6h10a2 2 0 012 2v4M9 3v18m0 0h10a2 2 0 002-2v-4M9 21H5a2 2 0 01-2-2v-4m0 0h18" />
                     </svg>
-                    <span className="text-[0.625rem] font-bold text-blue-600 uppercase tracking-wide">Detected Architecture</span>
+                    <span className="text-[0.625rem] font-bold text-gray-600 uppercase tracking-wide">Detected Architecture</span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {architectures.map((arch) => (
-                      <span key={arch} className={`text-[0.6875rem] font-semibold px-2.5 py-1 rounded-lg border shadow-sm ${ARCH_COLORS[arch] ?? "bg-gray-100 text-gray-600 border-gray-200"}`}>
+                      <span key={arch} className="text-[0.6875rem] font-semibold px-2.5 py-1 rounded-lg border border-gray-200 bg-white text-gray-600 shadow-sm">
                         {arch}
                       </span>
                     ))}
@@ -334,9 +339,9 @@ export default function Home() {
               )}
             </div>
 
-            {error && (
+            {(error || setupError) && (
               <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-700">
-                {error}
+                {error || setupError}
               </div>
             )}
 
@@ -359,7 +364,7 @@ export default function Home() {
           </div>
 
           {/* Right Panel */}
-          <div className={`flex min-w-0 flex-1 flex-col gap-4 lg:min-h-0 ${job?.heart_rate ? "ecg-results-layout" : ""} ${job || loading ? "min-h-[42rem] lg:min-h-0" : "min-h-0"} ${hasTimeSeriesOutput ? "overflow-y-auto" : "overflow-hidden"}`}>
+          <div className={`flex min-w-0 flex-1 flex-col gap-4 lg:min-h-0 ${job?.heart_rate ? "ecg-results-layout" : hasTimeSeriesOutput ? "timeseries-results-layout" : ""} ${job || loading ? "min-h-[42rem] lg:min-h-0" : "min-h-0"} ${hasTimeSeriesOutput ? "overflow-y-auto lg:overflow-hidden" : "overflow-hidden"}`}>
             {!job && !loading && <WelcomePanel />}
 
             {job?.heart_rate && (
@@ -369,7 +374,7 @@ export default function Home() {
             )}
 
             {hasTimeSeriesOutput && !job.heart_rate && (
-              <div className="min-h-[300px] w-full min-w-0 flex-[2_0_0px]">
+              <div className="min-h-[300px] w-full min-w-0 overflow-hidden lg:min-h-0">
                 {renderPredictionPanel({ visualization: null, heading: null, optimize: null, metrics: null })}
               </div>
             )}
@@ -386,7 +391,7 @@ export default function Home() {
                 onWeightChange={handleWeightChange}
                 onResetWeights={handleResetWeights}
                 featuredPredictionPanel={job && job.task !== "timeseries" && job.predictions ? renderPredictionPanel : undefined}
-                className={job?.heart_rate ? "ecg-explanations-panel" : hasTimeSeriesOutput ? "min-h-[340px] flex-[3_0_0px]" : "flex-1 min-h-0"}
+                className={job?.heart_rate ? "ecg-explanations-panel" : hasTimeSeriesOutput ? "min-h-[340px] lg:min-h-0" : "flex-1 min-h-0"}
               />
             )}
           </div>

@@ -176,9 +176,9 @@ function ForecastWavePlot({ intervals, unsigned, forecast, onExpand }: ForecastW
             {waveTotals.map(({ wave, total }) => {
               const width = Math.abs(total) / maxTotal * (unsigned ? 100 : 50);
               return (
-                <li key={wave} className="grid grid-cols-[2rem_minmax(0,1fr)_5rem] items-center gap-2 text-xs leading-4 text-slate-600">
+                <li key={wave} className="grid grid-cols-[2rem_minmax(0,1fr)_5rem] items-center gap-x-1 text-[0.625rem] leading-3 text-slate-600">
                   <span>{wave}</span>
-                  <span aria-hidden="true" className="relative h-2 rounded-sm bg-slate-100">
+                  <span aria-hidden="true" className="relative h-1.5 rounded-sm bg-slate-100">
                     {!unsigned && <span className="absolute inset-y-0 left-1/2 w-px bg-slate-300" />}
                     <span className="absolute inset-y-0 rounded-sm" style={{
                       width: `${width}%`,

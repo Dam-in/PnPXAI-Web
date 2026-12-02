@@ -144,7 +144,7 @@ export default function ModelDataSelector({ task, model, onModelSelect, onDataRe
 
   return (
     <div>
-      <label className="block text-base font-semibold text-gray-700 mb-1">Model &amp; Data</label>
+      <label className="block text-base font-semibold text-gray-700 mb-1">MODEL &amp; DATA</label>
       <div className="border border-gray-200 rounded-xl overflow-hidden">
         {/* A lone "Sample" tab would be noise, so without Custom the tab bar goes entirely. */}
         {customEnabled && (
