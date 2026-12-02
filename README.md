@@ -32,7 +32,6 @@ Open <http://localhost:3000>. The frontend forwards `/api` requests to the backe
 
 ## Image Classification
 
-Explainers are detected for the selected model and filtered for runtime compatibility.
 
 **Models:**
 
@@ -46,21 +45,20 @@ Explainers are detected for the selected model and filtered for runtime compatib
 
 | Model | Available explainers |
 | --- | --- |
-| ResNet-50, VGG-16 | Gradient, Gradient × Input, SmoothGrad, VarGrad, Integrated Gradients, Grad-CAM, Guided Grad-CAM, LRP (Uniform Epsilon), RAP, LIME, KernelSHAP |
+| ResNet-50 | Gradient, Gradient × Input, SmoothGrad, VarGrad, Integrated Gradients, Grad-CAM, Guided Grad-CAM, LRP (Uniform Epsilon), RAP, LIME, KernelSHAP |
+| VGG-16 | Gradient, Gradient × Input, SmoothGrad, VarGrad, Integrated Gradients, Grad-CAM, Guided Grad-CAM, LRP (Uniform Epsilon), RAP, LIME, KernelSHAP |
 | DenseNet-121 | Gradient, Gradient × Input, SmoothGrad, VarGrad, Integrated Gradients, Grad-CAM, Guided Grad-CAM, LIME, KernelSHAP |
 
-**Evaluation metrics:** Image explanations use PnPXAI metrics. Ranking treats higher values as better; Sensitivity and Complexity are direction-reversed for ranking.
+**Evaluation metrics:**
 
-| Metric | What it measures | Preferred direction |
-| --- | --- | --- |
-| MuFidelity | Agreement between attribution on sampled regions and the model output change after masking those regions. | Higher |
-| AbPC (Area between Perturbation Curves) | Area between prediction curves when regions are removed from highest attribution to lowest (MoRF) and in reverse order (LeRF). | Higher |
-| Sensitivity | Attribution change after small input perturbations. | Lower |
-| Complexity | Entropy of normalized attribution magnitudes; lower values indicate more concentrated explanations. | Lower |
+| Metric | What it measures | Raw range | Preferred direction |
+| --- | --- | --- | --- |
+| MuFidelity | Spearman correlation between attribution on sampled regions and model output changes after masking. | `[-1, 1]` | Higher |
+| AbPC (Area between Perturbation Curves) | Area between prediction curves for most-relevant-first (MoRF) and least-relevant-first (LeRF) removal. | `[-1, 1]` | Higher |
+| Sensitivity | Attribution change after small input perturbations. | `[0, +∞)` | Lower |
+| Complexity | Entropy of normalized attribution magnitudes (10-bin histogram). | `[0, ln(10)]` | Lower |
 
 ## Text Classification
-
-Explainers are detected for the selected model, with token-level Feature Ablation and Occlusion also supported.
 
 **Model:**
 
@@ -78,14 +76,14 @@ Explainers are detected for the selected model, with token-level Feature Ablatio
 | --- | --- |
 | BERT (ToxiGen) | Gradient, Gradient × Input, SmoothGrad, VarGrad, Integrated Gradients, Feature Ablation, Occlusion, LRP (Uniform Epsilon), LIME, KernelSHAP |
 
-**Evaluation metrics:** All four displayed scores are normalized to 0–1, and higher means a better explanation. Both raw metrics and normalized scores are retained. Padding and special tokens are excluded. Signed explainers use signed attribution; directionless explainers use absolute attribution.
+**Evaluation metrics:**
 
-| Property | Metric and meaning | Normalized score |
-| --- | --- | --- |
-| Robustness | **Explanation Stability:** Mean Spearman correlation of token attribution ranks after meaning-preserving case changes, considering only variants with the same predicted class. | `(Spearman + 1) / 2` |
-| Faithfulness | **AOPC Comprehensiveness:** Mean target-class probability drop after removing the most relevant tokens at 5%, 10%, 20%, and 50%. | `(AOPC + 1) / 2` |
-| Compactness | **Complexity (Entropy):** Shannon entropy of normalized absolute attribution over content tokens. `N` is the number of content tokens. | `1 - entropy / log(N)` |
-| Correctness | **Kendall's Tau LOO:** Rank correlation between each token's attribution and the target-class probability drop when that token is removed. | `(Kendall's tau + 1) / 2` |
+| Property | Metric and meaning | Raw range | Preferred direction | Score range |
+| --- | --- | --- | --- | --- |
+| Robustness | Explanation Stability: mean Spearman correlation of token attribution ranks after meaning-preserving case changes, for variants with an unchanged prediction. | `[-1, 1]` | Higher | `[0, 1]` |
+| Faithfulness | AOPC Comprehensiveness: mean target-class probability drop after removing the most relevant tokens at 5%, 10%, 20%, and 50%. | `[-1, 1]` | Higher | `[0, 1]` |
+| Compactness | Complexity (Entropy): Shannon entropy of normalized absolute attribution over `N` content tokens. | `[0, ln(N)]` | Lower | `[0, 1]` |
+| Correctness | Kendall's Tau LOO: rank correlation between each token's attribution and the target-class probability drop when that token is removed. | `[-1, 1]` | Higher | `[0, 1]` |
 
 ## Time-Series ECG Classification
 
@@ -102,13 +100,20 @@ Explainers are detected for the selected model, with token-level Feature Ablatio
 
 | Model | Available explainers |
 | --- | --- |
-| MOMENT (PTB-XL Lead II classifier) | Gradient, Gradient × Input, SmoothGrad, VarGrad, Integrated Gradients, Grad-CAM, Guided Grad-CAM, LRP (Uniform Epsilon), LRP (Epsilon+), LRP (Epsilon-Gamma-Box), LRP (Alpha2-Beta1), RAP, LIME, KernelSHAP |
+| MOMENT | Gradient, Gradient × Input, SmoothGrad, VarGrad, Integrated Gradients, Grad-CAM, Guided Grad-CAM, LRP (Uniform Epsilon), LRP (Epsilon+), LRP (Epsilon-Gamma-Box), LRP (Alpha2-Beta1), RAP, LIME, KernelSHAP |
 
-**Evaluation metrics:** All four XAI properties use 0–1 scores, and higher is better. Both raw metrics and normalized scores are retained.
+**Evaluation metrics:**
 
-| Property | Metric and meaning | Normalized score |
-| --- | --- | --- |
-| Robustness | **Max-Sensitivity:** Maximum relative attribution change over small input perturbations. | `1 / (1 + sensitivity)` |
-| Faithfulness | **AbPC:** Area between MoRF and LeRF target-class probability curves as features are removed in attribution order. | `(AbPC + 1) / 2` |
-| Compactness | **Complexity (Entropy):** Shannon entropy of normalized absolute attribution over all input samples. `N` is the number of attribution features. | `1 - entropy / log(N)` |
-| Correctness | **MuFidelity:** Rank correlation between attribution sums for random feature subsets and the model output decrease when those subsets are removed. It measures contribution to the model output, not agreement with medical ground truth. | `(MuFidelity + 1) / 2` |
+| Property | Metric and meaning | Raw range | Preferred direction | Score range |
+| --- | --- | --- | --- | --- |
+| Robustness | Max-Sensitivity: maximum relative attribution change over small input perturbations. | `[0, +∞)` | Lower | `[0, 1]` |
+| Faithfulness | AbPC: area between MoRF and LeRF target-class probability curves as features are removed in attribution order. | `[-1, 1]` | Higher | `[0, 1]` |
+| Compactness | Complexity (Entropy): Shannon entropy of normalized absolute attribution over `N` input features. | `[0, ln(N)]` | Lower | `[0, 1]` |
+| Correctness | MuFidelity: Spearman correlation between attribution sums for random feature subsets and model output decreases after their removal. | `[-1, 1]` | Higher | `[0, 1]` |
+
+## Notes
+
+- Explainers are detected for the selected model.
+- Image Sensitivity and Complexity are sign-reversed in the stored ranking values; preferred directions in the table refer to the raw metrics.
+- Text metrics exclude padding and special tokens. Signed explainers use signed attribution; directionless explainers use absolute attribution.
+- Text and ECG results retain both raw metric values and normalized scores. ECG Correctness measures contribution to the model output, not agreement with medical ground truth.
