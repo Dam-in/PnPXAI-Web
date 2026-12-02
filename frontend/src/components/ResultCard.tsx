@@ -9,6 +9,7 @@ import ForecastWaveRanks from "./ForecastWaveRanks";
 import ECGXaiMetrics from "./ECGXaiMetrics";
 import { ECGAttributionCard } from "./HeartRateOutput";
 import MetricHint from "./MetricHint";
+import AttributionMethodInfo from "./AttributionMethodInfo";
 
 export type ResultCardLayout = (parts: { visualization: ReactNode; heading: ReactNode; optimize: ReactNode; metrics: ReactNode }) => ReactNode;
 
@@ -257,7 +258,12 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
     </div>
   );
 
-  const heading = <h4 className={`truncate font-semibold text-gray-800 ${renderLayout ? "text-lg" : "text-base"}`}>{result.display_name}</h4>;
+  const heading = (
+    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+      <h4 className={`min-w-0 truncate font-semibold text-gray-800 ${renderLayout ? "text-lg" : "text-base"}`} title={result.display_name}>{result.display_name}</h4>
+      {(task === "image" || task === "text") && <AttributionMethodInfo task={task} method={result.explainer_name} />}
+    </div>
+  );
 
   const optimize = isCompleted && modelName && dataUrl && !heartRate && !result.forecast_wave_intervals ? (
     <Link
