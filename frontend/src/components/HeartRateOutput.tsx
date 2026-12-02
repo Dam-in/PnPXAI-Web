@@ -4,6 +4,7 @@ import { type MouseEvent, useLayoutEffect, useRef, useState } from "react";
 import { ECGWaveAttribution, ExplainerResult, HeartRateInfo } from "@/lib/types";
 import { ECG_XAI_METRICS, UNIVARIATE_ECG_MODEL } from "@/lib/ecg-diagnosis";
 import { ModelHeader, PredictionDistribution, SECTION_LABEL } from "./PredictionInfo";
+import MetricHint from "./MetricHint";
 
 const WAVES = ["P", "PR", "QRS", "ST", "T", "TP"] as const;
 const POSITIVE = "#dc2626";
@@ -320,11 +321,11 @@ export default function HeartRateOutput({ data, modelName, topResult }: { data: 
           <section aria-label="Evaluation Metrics" className="flex min-h-0 flex-col border-t border-gray-100 pt-1">
             <h3 className={SECTION_LABEL}>Evaluation Metrics</h3>
             <dl className="mt-1 grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-1.5">
-              {ECG_XAI_METRICS.map(({ key, label, method }) => {
+              {ECG_XAI_METRICS.map(({ key, label }) => {
                 const score = topResult?.xai_metrics?.[key]?.score;
                 return (
-                  <div key={key} title={method} className="flex min-h-0 min-w-0 flex-col justify-center rounded bg-slate-50 px-1 [container-type:size]">
-                    <dt className="break-words text-[clamp(0.75rem,min(30cqh,15cqw),1rem)] font-semibold leading-tight text-slate-600">{label}</dt>
+                  <div key={key} className="flex min-h-0 min-w-0 flex-col justify-center rounded bg-slate-50 px-1 [container-type:size]">
+                    <dt className="flex items-center gap-1 break-words text-[clamp(0.75rem,min(30cqh,15cqw),1rem)] font-semibold leading-tight text-slate-600"><span className="truncate">{label}</span><MetricHint task="timeseries" metricKey={key} mode="ecg" /></dt>
                     <dd className="text-[clamp(0.875rem,min(45cqh,22cqw),1.375rem)] font-semibold leading-none tabular-nums">{score == null ? "n/a" : score.toFixed(3)}</dd>
                   </div>
                 );

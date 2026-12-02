@@ -8,6 +8,7 @@ import RetryImage from "./RetryImage";
 import ForecastWaveRanks from "./ForecastWaveRanks";
 import ECGXaiMetrics from "./ECGXaiMetrics";
 import { ECGAttributionCard } from "./HeartRateOutput";
+import MetricHint from "./MetricHint";
 
 export type ResultCardLayout = (parts: { visualization: ReactNode; heading: ReactNode; optimize: ReactNode; metrics: ReactNode }) => ReactNode;
 
@@ -275,17 +276,11 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
     </Link>
   ) : null;
 
-  const waveformMetricDescriptions: Record<string, string> = {
-    faithfulness: "Pairwise agreement between summed attribution magnitude and the prediction change after masking each ECG interval. Ties count as half.",
-    sensitivity: "Similarity of signed interval attributions after small noise is added to the input ECG.",
-    complexity: "Concentration of attribution magnitude across the detected intervals.",
-  };
   const metricGrid = isCompleted && (result.forecast_wave_intervals ? (
     <div className="mt-2 grid grid-cols-3 gap-1">
       {metrics.map((metric) => (
-        <div key={metric.key} className="flex min-h-[68px] min-w-0 flex-col justify-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-2"
-          title={waveformMetricDescriptions[metric.key]}>
-          <div className="truncate text-sm font-medium leading-tight text-slate-600">{metric.label}</div>
+        <div key={metric.key} className="flex min-h-[68px] min-w-0 flex-col justify-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-2">
+          <div className="flex min-w-0 items-center gap-1 text-sm font-medium leading-tight text-slate-600"><span className="truncate">{metric.label}</span><MetricHint task="timeseries" metricKey={metric.key} mode="forecast" /></div>
           <div className="text-xl font-semibold leading-tight tabular-nums text-slate-900">{metric.missing ? "n/a" : metric.value.toFixed(3)}</div>
         </div>
       ))}
@@ -305,10 +300,10 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
             <div
               key={m.key}
               className={`flex min-w-0 flex-col justify-center rounded-md border px-1.5 ${renderLayout ? "min-h-0 overflow-hidden [container-type:size]" : "py-1"} ${isRanked ? "border-slate-200 bg-slate-50" : "border-gray-100 bg-white"}`}
-              title={m.missing ? `${m.label} is unavailable — counted as 0` : `${m.label} · higher is better`}
             >
-              <div className={`font-medium leading-tight ${renderLayout ? (task === "text" ? "truncate text-[clamp(0.75rem,min(36cqh,12cqw),1rem)]" : "truncate text-[clamp(0.75rem,min(32cqh,11cqw),0.9375rem)]") : "break-words text-[0.625rem]"} ${isRanked ? "text-slate-600" : "text-gray-500"}`}>
-                {m.label}
+              <div className={`flex min-w-0 items-center gap-1 font-medium leading-tight ${renderLayout ? (task === "text" ? "text-[clamp(0.75rem,min(36cqh,12cqw),1rem)]" : "text-[clamp(0.75rem,min(32cqh,11cqw),0.9375rem)]") : "text-[0.625rem]"} ${isRanked ? "text-slate-600" : "text-gray-500"}`}>
+                <span className="truncate">{m.label}</span>
+                <MetricHint task={task} metricKey={m.key} extra={m.missing ? "이 explainer에서는 값을 계산하지 못해 순위 계산에 0으로 반영됩니다." : undefined} />
               </div>
               <div className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-1">
                 <span className={`font-semibold leading-tight ${renderLayout ? (task === "text" ? "text-[clamp(0.9375rem,min(46cqh,17cqw),1.375rem)]" : "text-[clamp(0.9375rem,min(40cqh,16cqw),1.25rem)]") : "text-xs"} ${m.missing || !isRanked ? "text-gray-500" : "text-slate-900"}`}>
@@ -324,6 +319,7 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
           <div key={m.key} className={`flex items-center justify-between rounded-lg ${isExpanded ? "px-2 py-1" : "px-2.5 py-1.5"} ${isRanked ? "bg-gray-50 border border-gray-200" : "bg-white border border-gray-100"}`}>
             <p className={`flex items-center gap-1 font-medium ${isRanked ? "text-gray-700" : "text-gray-400"} ${isExpanded ? "text-sm" : "text-base"}`}>
               {m.label}
+              <MetricHint task={task} metricKey={m.key} mode={result.forecast_wave_intervals ? "forecast" : undefined} />
               <svg className={`w-4 h-4 flex-shrink-0 ${isRanked ? "text-gray-500" : "text-gray-300"}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19V5M5 12l7-7 7 7" />
               </svg>
