@@ -28,15 +28,21 @@ npm install
 npm run dev
 ```
 
-Open <http://localhost:3000>. The frontend forwards `/api` requests to the backend at `http://localhost:8000` by default. Put model weights in the repository's `models/` directory (or set `PNPXAI_MODEL_DIR` to their location). Image presets use ImageNet weights, Text uses the local ToxiGen BERT weights, and ECG uses the PTB-XL Lead II checkpoint.
+Open <http://localhost:3000>. The frontend forwards `/api` requests to the backend at `http://localhost:8000` by default. Ensure the required model weights are available to the backend. Image presets use ImageNet weights, Text uses fine-tuned ToxiGen BERT weights, and ECG uses a PTB-XL Lead II classifier checkpoint.
 
 ## Image Classification
 
-**Models:** ResNet-50, VGG-16, and DenseNet-121, pretrained on ImageNet.
+Explainers are detected for the selected model and filtered for runtime compatibility.
 
-**Built-in samples:** `bird.png`, `cat.jpg`, and `goldfish.JPEG` in `sample_data/image/`.
+**Models:**
 
-**Available explainers:** Explainers are detected for each model and filtered for runtime compatibility.
+- ResNet-50 — ImageNet pretrained
+- VGG-16 — ImageNet pretrained
+- DenseNet-121 — ImageNet pretrained
+
+**Sample data:** Bird, cat, and goldfish images.
+
+**Available explainers:**
 
 | Model | Available explainers |
 | --- | --- |
@@ -54,11 +60,19 @@ Open <http://localhost:3000>. The frontend forwards `/api` requests to the backe
 
 ## Text Classification
 
-**Model:** BERT fine-tuned on ToxiGen. It predicts three toxicity bands: Less Toxic, Ambiguous, and Toxic.
+Explainers are detected for the selected model, with token-level Feature Ablation and Occlusion also supported.
 
-**Built-in samples:** `toxigen_l1_mexican.txt`, `toxigen_l3_black.txt`, and `toxigen_l5_native_american.txt` in `sample_data/text/`. The samples represent lower, middle, and higher ToxiGen annotator harm levels.
+**Model:**
 
-**Available explainers:** Model-detected methods plus token-level Feature Ablation and Occlusion. For the bundled BERT model:
+- BERT fine-tuned on ToxiGen — predicts Less Toxic, Ambiguous, or Toxic.
+
+**Sample datasets:**
+
+- Lower annotator harm level
+- Middle annotator harm level
+- Higher annotator harm level
+
+**Available explainers:**
 
 | Model | Available explainers |
 | --- | --- |
@@ -75,15 +89,20 @@ Open <http://localhost:3000>. The frontend forwards `/api` requests to the backe
 
 ## Time-Series ECG Classification
 
-**Model:** PTB-XL Lead II binary classifier, implemented as a one-dimensional residual CNN. It classifies a 10-second, 100 Hz ECG (1,000 samples) as Normal or Abnormal. The checkpoint is `models/timeseries/ptbxl_diagnosis_lead_ii.pt`.
+**Model:**
 
-**Built-in samples:** `PTB-XL_lead_ii_normal.csv` and `PTB-XL_lead_ii_abnormal.csv` in `sample_data/timeseries/`. Each is a single Lead II ECG labeled Normal or Abnormal.
+- MOMENT — the name shown in the UI. The Normal/Abnormal Lead II classification uses a one-dimensional residual CNN (not MOMENT-1-small); it classifies a 10-second, 100 Hz ECG (1,000 samples).
+
+**Sample datasets:**
+
+- Normal — single Lead II ECG
+- Abnormal — single Lead II ECG
 
 **Available explainers:**
 
 | Model | Available explainers |
 | --- | --- |
-| PTB-XL Lead II classifier | Gradient, Gradient × Input, SmoothGrad, VarGrad, Integrated Gradients, Grad-CAM, Guided Grad-CAM, LRP (Uniform Epsilon), LRP (Epsilon+), LRP (Epsilon-Gamma-Box), LRP (Alpha2-Beta1), RAP, LIME, KernelSHAP |
+| MOMENT (PTB-XL Lead II classifier) | Gradient, Gradient × Input, SmoothGrad, VarGrad, Integrated Gradients, Grad-CAM, Guided Grad-CAM, LRP (Uniform Epsilon), LRP (Epsilon+), LRP (Epsilon-Gamma-Box), LRP (Alpha2-Beta1), RAP, LIME, KernelSHAP |
 
 **Evaluation metrics:** All four XAI properties use 0–1 scores, and higher is better. Both raw metrics and normalized scores are retained.
 
