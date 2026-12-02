@@ -694,7 +694,7 @@ export default function PredictionInfo({ dataUrl, predictions, forecast, task, m
     return (
       <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border-2 border-[#6519AC] bg-white px-4 py-3 shadow-[0_3px_14px_rgba(101,25,172,0.10)]">
         <ModelHeader task={task} modelName={modelName} dataName={dataName} explainer={bestHeading} optimize={bestOptimize} />
-        <div className={`grid min-h-0 flex-1 gap-3 ${task === "text" ? "grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] grid-rows-[minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,1.2fr)]" : "grid-cols-3"}`}>
+        <div className={`grid min-h-0 flex-1 gap-3 ${task === "text" ? "grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] grid-rows-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.8fr)]" : "grid-cols-3"}`}>
           <section className={`flex min-h-0 min-w-0 flex-col gap-1.5 ${task === "text" ? "col-start-1 row-start-1" : ""}`}>
             <h3 className={sectionLabel}>Input</h3>
             {task === "text" ? (
