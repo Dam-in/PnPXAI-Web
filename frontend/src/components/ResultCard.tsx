@@ -71,13 +71,19 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
   // Every metric the backend computes for this task gets its own row. A metric the
   // backend could not produce for this explainer counts as 0 and is flagged as such.
   const compactMetrics = task === "image" || task === "text";
-  const totalWeight = Object.values(metricWeights).reduce((sum, weight) => sum + weight, 0);
   const metrics = metricsForTask(task).map((def) => ({
     key: def.key,
     label: def.label,
     value: (def.xaiKey ? result.xai_metrics?.[def.xaiKey]?.score : result[def.field]) ?? 0,
     missing: isMetricMissing(result, def),
   }));
+  // The displayed share is relative to this task's active metrics only. Including
+  // weights from other tasks (or ECG-only metrics) incorrectly turned four equal
+  // text/image weights into values such as 13% instead of 25%.
+  const totalWeight = metrics.reduce(
+    (sum, metric) => sum + (activeMetrics.includes(metric.key) ? metricWeights[metric.key] ?? 0 : 0),
+    0,
+  );
 
   const zoomModal = mounted && showZoom && zoomUrl && createPortal(
     <div
