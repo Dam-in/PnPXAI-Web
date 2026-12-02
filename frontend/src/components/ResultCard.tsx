@@ -307,11 +307,11 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
               className={`flex min-w-0 flex-col justify-center rounded-md border px-1.5 ${renderLayout ? "min-h-0 overflow-hidden [container-type:size]" : "py-1"} ${isRanked ? "border-slate-200 bg-slate-50" : "border-gray-100 bg-white"}`}
               title={m.missing ? `${m.label} is unavailable — counted as 0` : `${m.label} · higher is better`}
             >
-              <div className={`font-medium leading-tight ${renderLayout ? (task === "text" ? "truncate text-[clamp(0.6875rem,min(36cqh,12cqw),1rem)]" : "truncate text-[clamp(0.6875rem,min(32cqh,11cqw),0.9375rem)]") : "break-words text-[0.625rem]"} ${isRanked ? "text-slate-600" : "text-gray-500"}`}>
+              <div className={`font-medium leading-tight ${renderLayout ? (task === "text" ? "truncate text-[clamp(0.75rem,min(36cqh,12cqw),1rem)]" : "truncate text-[clamp(0.75rem,min(32cqh,11cqw),0.9375rem)]") : "break-words text-[0.625rem]"} ${isRanked ? "text-slate-600" : "text-gray-500"}`}>
                 {m.label}
               </div>
               <div className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-1">
-                <span className={`font-semibold leading-tight ${renderLayout ? (task === "text" ? "text-[clamp(0.8125rem,min(46cqh,17cqw),1.375rem)]" : "text-[clamp(0.8125rem,min(40cqh,16cqw),1.25rem)]") : "text-xs"} ${m.missing || !isRanked ? "text-gray-500" : "text-slate-900"}`}>
+                <span className={`font-semibold leading-tight ${renderLayout ? (task === "text" ? "text-[clamp(0.9375rem,min(46cqh,17cqw),1.375rem)]" : "text-[clamp(0.9375rem,min(40cqh,16cqw),1.25rem)]") : "text-xs"} ${m.missing || !isRanked ? "text-gray-500" : "text-slate-900"}`}>
                   {m.missing ? "n/a" : m.value.toFixed(3)}
                 </span>
                 {pct !== null && <span className={`leading-tight text-slate-500 ${renderLayout ? "text-[clamp(0.6875rem,min(25cqh,9cqw),0.8125rem)]" : "text-[0.625rem]"}`} title={`Ranking weight ${pct}%`}>{pct}%</span>}

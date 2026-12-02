@@ -689,7 +689,7 @@ export default function PredictionInfo({ dataUrl, predictions, forecast, task, m
       .sort((a, b) => b.probability - a.probability)
       .slice(0, 3);
 
-    const sectionLabel = task === "image" ? `text-sm ${SECTION_LABEL_STYLE}` : SECTION_LABEL;
+    const sectionLabel = `text-[clamp(0.75rem,1.1vw,0.875rem)] ${SECTION_LABEL_STYLE}`;
 
     return (
       <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border-2 border-[#6519AC] bg-white px-4 py-3 shadow-[0_3px_14px_rgba(101,25,172,0.10)]">
