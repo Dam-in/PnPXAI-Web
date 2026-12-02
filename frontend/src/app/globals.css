@@ -37,6 +37,12 @@ html:has(.explanation-page) {
   box-sizing: border-box;
 }
 
+.ecg-trace-fullscreen:fullscreen {
+  box-sizing: border-box;
+  padding: 1.5rem;
+  background: white;
+}
+
 .ecg-results-layout {
   --ecg-panel-gap: 1rem;
   --ecg-top-controls-height: 29rem;
@@ -59,26 +65,30 @@ html:has(.explanation-page) {
 @media (min-width: 1024px) {
   .timeseries-results-layout {
     display: grid;
-    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
     gap: 1rem;
   }
 
   .ecg-results-layout {
     display: grid;
-    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, calc(50% + (var(--ecg-top-controls-height) - var(--ecg-results-controls-height) - var(--ecg-explainer-bars-height) - var(--ecg-panel-gap)) / 2)) minmax(0, 1fr);
     container-type: size;
-    --ecg-panel-height: calc((100cqh - var(--ecg-panel-gap)) / 2);
+    --ecg-explainer-bars-height: 7.75rem;
     --ecg-top-controls-height: clamp(5rem, 16dvh, 9.375rem);
     --ecg-result-card-controls-height: clamp(6rem, 15dvh, 9rem);
     --ecg-results-controls-height: calc(var(--ecg-result-card-controls-height) + 3rem);
-    --ecg-top-wave-height: max(3.375rem, calc(var(--ecg-panel-height) - var(--ecg-top-controls-height)));
-    --ecg-wave-height: max(3.375rem, calc(var(--ecg-panel-height) - var(--ecg-results-controls-height)));
   }
 
-  .ecg-overview-panel,
+  .ecg-overview-panel {
+    height: 100%;
+    min-height: 0;
+    --ecg-top-wave-height: max(3.375rem, calc((100cqh - var(--ecg-panel-gap) - var(--ecg-top-controls-height) - var(--ecg-results-controls-height) - var(--ecg-explainer-bars-height)) / 2));
+  }
+
   .ecg-explanations-panel {
     height: 100%;
     min-height: 0;
+    --ecg-wave-height: max(3.375rem, calc((100cqh - var(--ecg-panel-gap) - var(--ecg-top-controls-height) - var(--ecg-results-controls-height) - var(--ecg-explainer-bars-height)) / 2));
   }
 }
 

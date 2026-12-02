@@ -53,10 +53,20 @@ function InteractiveECGTrace({ data, attribution, unsigned }: ECGTraceProps) {
     setZoomStart(start);
   };
 
+  const toggleFullscreen = () => {
+    const graph = scrollRef.current;
+    if (!graph || !document.fullscreenEnabled) return;
+    const action = document.fullscreenElement === graph
+      ? document.exitFullscreen()
+      : graph.requestFullscreen();
+    void action.catch(() => {});
+  };
+
   return (
     <div
       ref={scrollRef}
-      className={`h-full min-w-0 w-full overflow-y-hidden ${zoomed ? "overflow-x-auto overscroll-x-contain" : "overflow-x-hidden"}`}
+      className={`ecg-trace-fullscreen h-full min-w-0 w-full overflow-y-hidden ${zoomed ? "overflow-x-auto overscroll-x-contain" : "overflow-x-hidden"}`}
+      onDoubleClick={(event) => { event.preventDefault(); toggleFullscreen(); }}
       onScroll={(event) => {
         if (!zoomed) return;
         const { scrollLeft, scrollWidth } = event.currentTarget;
@@ -67,6 +77,7 @@ function InteractiveECGTrace({ data, attribution, unsigned }: ECGTraceProps) {
         <button
           type="button"
           aria-label={zoomed ? "Restore full ECG graph" : "Zoom into ECG graph"}
+          title="Double-click to view fullscreen"
           aria-pressed={zoomed}
           className={`sticky left-0 flex h-full select-none items-stretch rounded-sm text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-500 ${zoomed ? "cursor-zoom-out" : "cursor-zoom-in"}`}
           style={{ width: `${100 / trackScale}%` }}
@@ -200,7 +211,7 @@ function ECGWaveBars({ attribution, method, compact = false }: {
     ? "Signed sensitivity to higher ECG voltage"
     : method === "GradientXInput" ? "Signed gradient × input" : "Signed contribution relative to the smoothed ECG";
   return (
-    <div className={`flex min-h-0 flex-col ${compact ? "gap-0" : "ecg-overview-wave-bars flex-1 justify-evenly gap-1"}`}>
+    <div className={`flex min-h-0 flex-col ${compact ? "gap-0.5" : "ecg-overview-wave-bars flex-1 justify-evenly gap-1"}`}>
       <div className="ecg-wave-directions flex shrink-0 flex-wrap justify-between gap-x-2 text-sm font-semibold text-slate-700" title={methodNote}>
         {unsigned ? <span>Gradient variance</span> : (
           <>
@@ -241,7 +252,7 @@ export function ECGAttributionCard({ data, attribution, method }: {
   method: string;
 }) {
   return (
-    <div className="flex h-full min-h-0 flex-col gap-1 px-3 pb-2 pt-0.5">
+    <div className="flex h-full min-h-0 flex-col gap-2 px-3 pb-2 pt-0.5">
       <div className="flex min-h-[4rem] min-w-0 flex-1">
         <InteractiveECGTrace data={data} attribution={attribution} unsigned={method === "VarGrad"} />
       </div>
@@ -277,8 +288,9 @@ export default function HeartRateOutput({ data, modelName, topResult }: { data: 
               </p>
             </div>
           </div>
-          <div className="ecg-overview-trace flex h-[var(--ecg-top-wave-height,var(--ecg-wave-height))] shrink-0 rounded-lg bg-gray-50 ring-1 ring-inset ring-gray-200">
+          <div className="ecg-overview-trace relative flex h-[var(--ecg-top-wave-height,var(--ecg-wave-height))] shrink-0 rounded-lg bg-gray-50 ring-1 ring-inset ring-gray-200">
             <InteractiveECGTrace data={data} attribution={topResult?.wave_attribution ?? undefined} unsigned={topResult?.explainer_name === "VarGrad"} />
+            {topResult && <span className="pointer-events-none absolute left-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white shadow">#{topResult.rank ?? 1}</span>}
           </div>
         </div>
 
@@ -312,8 +324,8 @@ export default function HeartRateOutput({ data, modelName, topResult }: { data: 
                 const score = topResult?.xai_metrics?.[key]?.score;
                 return (
                   <div key={key} title={method} className="flex min-h-0 min-w-0 flex-col justify-center rounded bg-slate-50 px-1 [container-type:size]">
-                    <dt className="break-words text-[clamp(0.6875rem,min(30cqh,15cqw),1rem)] font-semibold leading-tight text-slate-600">{label}</dt>
-                    <dd className="text-[clamp(0.75rem,min(45cqh,24cqw),1.5rem)] font-semibold leading-none tabular-nums">{score == null ? "n/a" : score.toFixed(3)}</dd>
+                    <dt className="break-words text-[clamp(0.75rem,min(30cqh,15cqw),1rem)] font-semibold leading-tight text-slate-600">{label}</dt>
+                    <dd className="text-[clamp(0.875rem,min(45cqh,22cqw),1.375rem)] font-semibold leading-none tabular-nums">{score == null ? "n/a" : score.toFixed(3)}</dd>
                   </div>
                 );
               })}
