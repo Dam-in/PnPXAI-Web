@@ -13,15 +13,17 @@ const ALL_METRICS = [
   { value: "mu_fidelity", label: "Faithfulness" },
   { value: "forecast_fidelity", label: "Faithfulness" },
   { value: "abpc", label: "Correctness" },
+  { value: "text_faithfulness", label: "Faithfulness" },
+  { value: "text_correctness", label: "Correctness" },
   { value: "sensitivity", label: "Robustness" },
   { value: "complexity", label: "Compactness" },
 ];
 
 export default function RankingMetricSelector({ selected, onSelect, task, disabled }: Props) {
-  // Time-series drops both classification-only metrics; text keeps AbPC ("Correctness").
-  const excluded = task === "timeseries" ? ["mu_fidelity", "abpc"]
-    : task === "text" ? ["mu_fidelity", "forecast_fidelity"]
-    : ["forecast_fidelity"];
+  // Text uses its dedicated four normalized metrics; image and time-series keep their existing fields.
+  const excluded = task === "timeseries" ? ["mu_fidelity", "abpc", "text_faithfulness", "text_correctness"]
+    : task === "text" ? ["mu_fidelity", "forecast_fidelity", "abpc"]
+    : ["forecast_fidelity", "text_faithfulness", "text_correctness"];
   const metrics = ALL_METRICS.filter((m) => !excluded.includes(m.value));
 
   return (

@@ -69,12 +69,12 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
 
   // Every metric the backend computes for this task gets its own row. A metric the
   // backend could not produce for this explainer counts as 0 and is flagged as such.
-  const compactMetrics = task === "image" || (task === "text" && Boolean(renderLayout));
+  const compactMetrics = task === "image" || task === "text";
   const totalWeight = Object.values(metricWeights).reduce((sum, weight) => sum + weight, 0);
   const metrics = metricsForTask(task).map((def) => ({
     key: def.key,
     label: def.label,
-    value: result[def.field] ?? 0,
+    value: (def.xaiKey ? result.xai_metrics?.[def.xaiKey]?.score : result[def.field]) ?? 0,
     missing: isMetricMissing(result, def),
   }));
 
@@ -123,7 +123,7 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
 
   const hasEcgAttribution = Boolean(isCompleted && heartRate && result.wave_attribution);
   const visualization = (
-    <div className={`relative ${task === "image" ? "min-h-0 flex-1 bg-white" : hasEcgAttribution ? "shrink-0 grow bg-gray-50" : "min-h-0 flex-1 bg-gray-50"}`}>
+    <div className={`relative ${task === "image" ? "min-h-0 flex-1 bg-white" : "min-h-0 flex-1 bg-gray-50"}`}>
       {!heartRate && rankBadge && <div className="absolute left-2 top-2 z-10">{rankBadge}</div>}
       {isCompleted && heartRate && result.wave_attribution && (
         <ECGAttributionCard data={heartRate} attribution={result.wave_attribution} method={result.explainer_name} />
@@ -293,7 +293,7 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
   ) : heartRate ? (
     <div className="mt-1.5"><ECGXaiMetrics metrics={result.xai_metrics} large /></div>
   ) : (
-    <div className={compactMetrics ? `grid ${task === "text" ? "grid-cols-3 grid-rows-1" : "grid-cols-2"} ${renderLayout ? "min-h-0 flex-1 gap-1" : "mt-2 gap-1.5"} ${renderLayout && task === "image" ? "grid-rows-2" : ""}` : `flex flex-col ${isExpanded || task === "text" ? "mt-1 gap-0.5" : "mt-2 gap-1"}`}>
+    <div className={compactMetrics ? `grid grid-cols-2 grid-rows-2 ${renderLayout ? "min-h-0 flex-1 gap-1" : "mt-2 gap-1.5"}` : `flex flex-col ${isExpanded ? "mt-1 gap-0.5" : "mt-2 gap-1"}`}>
       {metrics.map((m) => {
         const isRanked = activeMetrics.includes(m.key);
         const pct = isRanked && metricWeights[m.key] != null && totalWeight > 0
@@ -307,11 +307,11 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
               className={`flex min-w-0 flex-col justify-center rounded-md border px-1.5 ${renderLayout ? "min-h-0 overflow-hidden [container-type:size]" : "py-1"} ${isRanked ? "border-slate-200 bg-slate-50" : "border-gray-100 bg-white"}`}
               title={m.missing ? `${m.label} is unavailable — counted as 0` : `${m.label} · higher is better`}
             >
-              <div className={`font-medium leading-tight ${renderLayout ? "truncate text-[clamp(0.6875rem,min(32cqh,11cqw),0.9375rem)]" : "break-words text-[0.625rem]"} ${isRanked ? "text-slate-600" : "text-gray-500"}`}>
+              <div className={`font-medium leading-tight ${renderLayout ? (task === "text" ? "truncate text-[clamp(0.6875rem,min(36cqh,12cqw),1rem)]" : "truncate text-[clamp(0.6875rem,min(32cqh,11cqw),0.9375rem)]") : "break-words text-[0.625rem]"} ${isRanked ? "text-slate-600" : "text-gray-500"}`}>
                 {m.label}
               </div>
               <div className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-1">
-                <span className={`font-mono font-semibold leading-tight ${renderLayout ? "text-[clamp(0.8125rem,min(40cqh,16cqw),1.25rem)]" : "text-xs"} ${m.missing || !isRanked ? "text-gray-500" : "text-slate-900"}`}>
+                <span className={`font-semibold leading-tight ${renderLayout ? (task === "text" ? "text-[clamp(0.8125rem,min(46cqh,17cqw),1.375rem)]" : "text-[clamp(0.8125rem,min(40cqh,16cqw),1.25rem)]") : "text-xs"} ${m.missing || !isRanked ? "text-gray-500" : "text-slate-900"}`}>
                   {m.missing ? "n/a" : m.value.toFixed(3)}
                 </span>
                 {pct !== null && <span className={`leading-tight text-slate-500 ${renderLayout ? "text-[clamp(0.6875rem,min(25cqh,9cqw),0.8125rem)]" : "text-[0.625rem]"}`} title={`Ranking weight ${pct}%`}>{pct}%</span>}
@@ -321,8 +321,8 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
         }
 
         return (
-          <div key={m.key} className={`flex items-center justify-between rounded-lg ${isExpanded || task === "text" ? "px-2 py-1" : "px-2.5 py-1.5"} ${isRanked ? "bg-gray-50 border border-gray-200" : "bg-white border border-gray-100"}`}>
-            <p className={`flex items-center gap-1 font-medium ${isRanked ? "text-gray-700" : "text-gray-400"} ${isExpanded || task === "text" ? "text-sm" : "text-base"}`}>
+          <div key={m.key} className={`flex items-center justify-between rounded-lg ${isExpanded ? "px-2 py-1" : "px-2.5 py-1.5"} ${isRanked ? "bg-gray-50 border border-gray-200" : "bg-white border border-gray-100"}`}>
+            <p className={`flex items-center gap-1 font-medium ${isRanked ? "text-gray-700" : "text-gray-400"} ${isExpanded ? "text-sm" : "text-base"}`}>
               {m.label}
               <svg className={`w-4 h-4 flex-shrink-0 ${isRanked ? "text-gray-500" : "text-gray-300"}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19V5M5 12l7-7 7 7" />
@@ -332,7 +332,7 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
               )}
             </p>
             <span
-              className={`font-mono text-center py-0.5 rounded ${isExpanded || task === "text" ? "text-xs w-14" : "text-base w-20"} ${
+              className={`text-center py-0.5 rounded ${isExpanded ? "text-xs w-14" : "text-base w-20"} ${
                 m.missing ? "text-gray-400 italic" : isRanked ? "text-gray-800 font-semibold" : "text-gray-300"
               }`}
               title={m.missing

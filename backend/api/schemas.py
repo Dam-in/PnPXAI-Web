@@ -108,6 +108,7 @@ class ExplainerResult(BaseModel):
     current_step: Optional[str] = None
     wave_attribution: Optional[ECGWaveAttribution] = None
     xai_metrics: Optional[dict[str, XAIMetricValue]] = None
+    attribution_directionality: Optional[str] = None
     forecast_wave_intervals: Optional[list[ECGForecastInterval]] = None
     ig_completeness: Optional[IGCompleteness] = None
     # Set when the result was produced with HPO-tuned hyperparameters

@@ -674,7 +674,7 @@ def run_explanation_pipeline(
         text_metrics = None
         if task == "text":
             tok = handler.get_tokenizer(model_name)
-            text_metrics = TextTokenMetrics(text_input_ids, tok)
+            text_metrics = TextTokenMetrics(text_input_ids, tok, text=text, prediction_model=model, embedding_layer=explainer_model.embedding_layer)
             hpo_mask_token_id = tok.mask_token_id if tok.mask_token_id is not None else tok.pad_token_id
 
         # For each explainer: attribution + metrics + visualization
@@ -845,6 +845,8 @@ def run_explanation_pipeline(
                         attribution = normalize_attribution(attribution_raw.unsqueeze(1), task=task)
                     else:
                         attribution = normalize_attribution(attribution_raw, task=task)
+                    if task == "text":
+                        signed_text_attribution = attribution_raw
                 else:
                     attribution = np.zeros(10)
                     attribution_raw = torch.zeros(1, 10)
@@ -890,7 +892,7 @@ def run_explanation_pipeline(
                 elif task == "timeseries":
                     metric_list = ["Sensitivity", "Complexity"]
                 elif task == "text":
-                    metric_list = ["AbPC", "Sensitivity", "Complexity"]
+                    metric_list = []
                 else:
                     metric_list = ["MuFidelity", "AbPC", "Sensitivity", "Complexity"]
                 for metric_name in metric_list:
@@ -910,6 +912,31 @@ def run_explanation_pipeline(
                         metric_values[metric_name.lower()] = extract_metric_value(result)
                     except Exception:
                         metric_values[metric_name.lower()] = None
+
+                xai_metrics = None
+                attribution_directionality = None
+                if task == "text" and signed_text_attribution is not None:
+                    # LIME and KernelSHAP coefficients and perturbation deltas carry sign;
+                    # VarGrad is variance magnitude and is evaluated as directionless.
+                    directionless = {"VarGrad"}
+                    signed = exp_name not in directionless
+                    attribution_directionality = "signed" if signed else "unsigned"
+                    _raise_if_cancelled(job_id)
+                    update_result_step(job_id, exp_name, "Evaluating Text XAI metrics")
+                    xai_metrics = {
+                        "robustness": text_metrics.robustness(explainer_instance, active_model, active_inp, target_class, signed_text_attribution, signed=signed, postprocessor=hpo_postprocessor),
+                        "faithfulness": text_metrics.faithfulness(signed_text_attribution, target_class, signed=signed),
+                        "compactness": text_metrics.compactness(signed_text_attribution),
+                        "correctness": text_metrics.correctness(signed_text_attribution, target_class, signed=signed),
+                    }
+                    # Undefined correlations / zero attribution distributions are stored
+                    # as explicit missing raw+score pairs so the API schema can serialize them.
+                    xai_metrics = {key: value or {"raw": None, "score": None}
+                                   for key, value in xai_metrics.items()}
+                    metric_values["sensitivity"] = xai_metrics["robustness"]["score"] if xai_metrics["robustness"] else None
+                    metric_values["abpc"] = xai_metrics["faithfulness"]["score"] if xai_metrics["faithfulness"] else None
+                    metric_values["complexity"] = xai_metrics["compactness"]["score"] if xai_metrics["compactness"] else None
+                    metric_values["mufidelity"] = xai_metrics["correctness"]["score"] if xai_metrics["correctness"] else None
 
                 # Render visualization
                 _raise_if_cancelled(job_id)
@@ -941,10 +968,12 @@ def run_explanation_pipeline(
                     "abpc": round(metric_values.get("abpc") or 0, 4) if metric_values.get("abpc") is not None else None,
                     "forecast_fidelity": metric_values.get("forecast_fidelity"),
                     "sensitivity": (metric_values.get("interval_robustness") if forecast_wave_intervals
-                                    else round(-metric_values["sensitivity"], 4) if metric_values.get("sensitivity") is not None else None),
+                                    else round(metric_values["sensitivity"] if task == "text" else -metric_values["sensitivity"], 4) if metric_values.get("sensitivity") is not None else None),
                     "complexity": (metric_values.get("interval_compactness") if forecast_wave_intervals
-                                   else round(-metric_values["complexity"], 4) if metric_values.get("complexity") is not None else None),
+                                   else round(metric_values["complexity"] if task == "text" else -metric_values["complexity"], 4) if metric_values.get("complexity") is not None else None),
                     "token_attributions": token_attributions,
+                    "xai_metrics": xai_metrics,
+                    "attribution_directionality": attribution_directionality,
                     "forecast_wave_intervals": forecast_wave_intervals,
                     "ig_completeness": ig_completeness,
                     "hpo_params": hpo_params,

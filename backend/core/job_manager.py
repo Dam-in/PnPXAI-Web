@@ -157,9 +157,14 @@ def rank_completed_results(results: list[dict], ranking_metric: str) -> None:
     """Sort completed results by ranking_metric and assign r["rank"] in place."""
     def _score(r):
         if ranking_metric == "average":
-            vals = [r.get(k) for k in ["mu_fidelity", "forecast_fidelity", "sensitivity", "complexity"] if r.get(k) is not None]
+            xai = r.get("xai_metrics") or {}
+            if r.get("attribution_directionality") and xai:
+                vals = [((xai.get(key) or {}).get("score") or 0) for key in ("robustness", "faithfulness", "compactness", "correctness")]
+            else:
+                vals = [r.get(k) for k in ["mu_fidelity", "forecast_fidelity", "sensitivity", "complexity"] if r.get(k) is not None]
             return sum(vals) / len(vals) if vals else 0
-        return r.get(ranking_metric, 0) or 0
+        aliases = {"text_faithfulness": "abpc", "text_correctness": "mu_fidelity"}
+        return r.get(aliases.get(ranking_metric, ranking_metric), 0) or 0
 
     completed = [r for r in results if r["status"] == "completed"]
     completed.sort(key=_score, reverse=True)

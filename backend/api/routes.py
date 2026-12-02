@@ -61,7 +61,7 @@ async def explain(
     task: str = Query(...),
     model_name: str = Query(...),
     explainer_names: str = Query(..., description="Comma-separated explainer names"),
-    ranking_metric: str = Query("average", description="Metric for ranking: average, mu_fidelity, abpc, sensitivity, complexity"),
+    ranking_metric: str = Query("average", description="Metric for ranking: average or a task-specific evaluation metric"),
     data_name: Optional[str] = Query(None, description="Sample file name, when the data came from the sample list"),
     ts_window_index: Optional[int] = Query(
         None, description="Time-series only: re-anchor the backtest so this chained "
@@ -131,7 +131,7 @@ async def explain(
         raise HTTPException(status_code=400, detail="At least one explainer must be selected.")
 
     # Normalize ranking metric - default to "average" if invalid or missing
-    valid_metrics = ("average", "mu_fidelity", "forecast_fidelity", "abpc", "sensitivity", "complexity")
+    valid_metrics = ("average", "mu_fidelity", "forecast_fidelity", "abpc", "sensitivity", "complexity", "text_faithfulness", "text_correctness")
     if ranking_metric not in valid_metrics:
         ranking_metric = "average"
 

@@ -29,7 +29,7 @@ MANIFEST_PATH = os.path.join(PRECOMPUTED_DIR, "manifest.json")
 # (attribution normalization, renderers, metric definitions, result schema, ...).
 # Entries written under an older version are ignored and recomputed.
 CACHE_VERSION = 1
-TEXT_CACHE_VERSION = 3
+TEXT_CACHE_VERSION = 4
 TIMESERIES_CACHE_VERSION = 8
 
 
@@ -195,6 +195,8 @@ def _serve_precomputed(
             "abpc": cached_r.get("abpc"),
             "sensitivity": cached_r.get("sensitivity"),
             "complexity": cached_r.get("complexity"),
+            "xai_metrics": cached_r.get("xai_metrics"),
+            "attribution_directionality": cached_r.get("attribution_directionality"),
             "error_message": cached_r.get("error_message"),
             "token_attributions": cached_r.get("token_attributions"),
             "forecast_wave_intervals": cached_r.get("forecast_wave_intervals"),

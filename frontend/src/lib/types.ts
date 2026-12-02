@@ -76,6 +76,7 @@ export interface ExplainerResult {
   current_step: string | null;
   wave_attribution?: ECGWaveAttribution | null;
   xai_metrics?: Record<string, { raw: number | null; score: number | null }> | null;
+  attribution_directionality?: "signed" | "unsigned" | null;
   forecast_wave_intervals?: ECGForecastInterval[] | null;
   ig_completeness?: {
     prediction_delta: number;

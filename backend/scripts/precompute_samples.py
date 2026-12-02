@@ -103,6 +103,8 @@ def _result_to_cache_entry(r) -> dict:
         "abpc": r.abpc,
         "sensitivity": r.sensitivity,
         "complexity": r.complexity,
+        "xai_metrics": {k: v.model_dump() for k, v in r.xai_metrics.items()} if r.xai_metrics else None,
+        "attribution_directionality": r.attribution_directionality,
         "error_message": r.error_message,
         "token_attributions": [t.model_dump() for t in r.token_attributions] if r.token_attributions else None,
         "forecast_wave_intervals": [g.model_dump() for g in r.forecast_wave_intervals] if r.forecast_wave_intervals else None,
