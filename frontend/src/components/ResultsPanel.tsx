@@ -311,7 +311,7 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
   const textFeaturedLayout = task === "text" && Boolean(featuredPredictionPanel);
 
   return (
-    <div className={`${textFeaturedLayout ? "grid min-h-0 grid-rows-[minmax(0,2fr)_minmax(0,3fr)] gap-y-3" : "flex flex-col"}${className ? ` ${className}` : ""}`}>
+    <div className={`${textFeaturedLayout ? "grid min-h-0 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-y-3" : "flex flex-col"}${className ? ` ${className}` : ""}`}>
       {featuredPredictionPanel && (
         <div className={`min-h-0 ${textFeaturedLayout ? "" : `mb-3 ${task === "text" ? "flex-[1.2]" : "flex-[1.1]"}`}`}>
           {topExplainer ? (
