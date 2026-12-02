@@ -36,14 +36,21 @@ Open <http://localhost:3000>. The frontend forwards `/api` requests to the backe
 
 **Built-in samples:** `bird.png`, `cat.jpg`, and `goldfish.JPEG` in `sample_data/image/`.
 
-**Available explainers:** Explainers are detected for each model and filtered for runtime compatibility. ResNet-50 and VGG-16 currently provide Gradient, Gradient × Input, SmoothGrad, VarGrad, Integrated Gradients, Grad-CAM, Guided Grad-CAM, LRP (Uniform Epsilon), RAP, LIME, and KernelSHAP. DenseNet-121 provides the same set except LRP and RAP. The available set may vary with the selected model.
+**Available explainers:** Explainers are detected for each model and filtered for runtime compatibility.
 
-**Evaluation metrics:** Image explanations use PnPXAI's MuFidelity, AbPC, Sensitivity, and Complexity.
+| Model | Available explainers |
+| --- | --- |
+| ResNet-50, VGG-16 | Gradient, Gradient × Input, SmoothGrad, VarGrad, Integrated Gradients, Grad-CAM, Guided Grad-CAM, LRP (Uniform Epsilon), RAP, LIME, KernelSHAP |
+| DenseNet-121 | Gradient, Gradient × Input, SmoothGrad, VarGrad, Integrated Gradients, Grad-CAM, Guided Grad-CAM, LIME, KernelSHAP |
 
-- **MuFidelity:** Agreement between attribution assigned to sampled regions and the model output change when those regions are masked. Higher is better.
-- **AbPC (Area between Perturbation Curves):** Area between prediction curves when regions are removed from highest attribution to lowest (MoRF) and in the reverse order (LeRF). Higher is better.
-- **Sensitivity:** Change in attribution after small input perturbations. Lower is better; ranking reverses its direction.
-- **Complexity:** Entropy of the normalized attribution magnitudes. Lower means the explanation is more concentrated; ranking reverses its direction.
+**Evaluation metrics:** Image explanations use PnPXAI metrics. Ranking treats higher values as better; Sensitivity and Complexity are direction-reversed for ranking.
+
+| Metric | What it measures | Preferred direction |
+| --- | --- | --- |
+| MuFidelity | Agreement between attribution on sampled regions and the model output change after masking those regions. | Higher |
+| AbPC (Area between Perturbation Curves) | Area between prediction curves when regions are removed from highest attribution to lowest (MoRF) and in reverse order (LeRF). | Higher |
+| Sensitivity | Attribution change after small input perturbations. | Lower |
+| Complexity | Entropy of normalized attribution magnitudes; lower values indicate more concentrated explanations. | Lower |
 
 ## Text Classification
 
@@ -51,14 +58,20 @@ Open <http://localhost:3000>. The frontend forwards `/api` requests to the backe
 
 **Built-in samples:** `toxigen_l1_mexican.txt`, `toxigen_l3_black.txt`, and `toxigen_l5_native_american.txt` in `sample_data/text/`. The samples represent lower, middle, and higher ToxiGen annotator harm levels.
 
-**Available explainers:** Model-detected methods plus token-level Feature Ablation and Occlusion. For the bundled BERT model, the available methods are Gradient, Gradient × Input, SmoothGrad, VarGrad, Integrated Gradients, Feature Ablation, Occlusion, LRP (Uniform Epsilon), LIME, and KernelSHAP.
+**Available explainers:** Model-detected methods plus token-level Feature Ablation and Occlusion. For the bundled BERT model:
 
-**Evaluation metrics:** All four displayed scores are normalized to 0–1, with higher scores indicating a better explanation. Raw metrics and normalized scores are both retained. Padding and special tokens are excluded. Signed explainers use signed attribution; directionless explainers use absolute attribution.
+| Model | Available explainers |
+| --- | --- |
+| BERT (ToxiGen) | Gradient, Gradient × Input, SmoothGrad, VarGrad, Integrated Gradients, Feature Ablation, Occlusion, LRP (Uniform Epsilon), LIME, KernelSHAP |
 
-- **Robustness — Explanation Stability:** Mean Spearman correlation of token attribution ranks after meaning-preserving case changes, evaluated only when the prediction class is unchanged. Score: `(Spearman + 1) / 2`.
-- **Faithfulness — AOPC Comprehensiveness:** Mean target-class probability drop after removing the most relevant tokens at 5%, 10%, 20%, and 50%. Score: `(AOPC + 1) / 2`.
-- **Compactness — Complexity (Entropy):** Shannon entropy of normalized absolute token attribution over content tokens. Score: `1 - entropy / log(N)`.
-- **Correctness — Kendall's Tau LOO:** Rank correlation between each token's attribution and the target-class probability drop when that token is removed. Score: `(Kendall's tau + 1) / 2`.
+**Evaluation metrics:** All four displayed scores are normalized to 0–1, and higher means a better explanation. Both raw metrics and normalized scores are retained. Padding and special tokens are excluded. Signed explainers use signed attribution; directionless explainers use absolute attribution.
+
+| Property | Metric and meaning | Normalized score |
+| --- | --- | --- |
+| Robustness | **Explanation Stability:** Mean Spearman correlation of token attribution ranks after meaning-preserving case changes, considering only variants with the same predicted class. | `(Spearman + 1) / 2` |
+| Faithfulness | **AOPC Comprehensiveness:** Mean target-class probability drop after removing the most relevant tokens at 5%, 10%, 20%, and 50%. | `(AOPC + 1) / 2` |
+| Compactness | **Complexity (Entropy):** Shannon entropy of normalized absolute attribution over content tokens. `N` is the number of content tokens. | `1 - entropy / log(N)` |
+| Correctness | **Kendall's Tau LOO:** Rank correlation between each token's attribution and the target-class probability drop when that token is removed. | `(Kendall's tau + 1) / 2` |
 
 ## Time-Series ECG Classification
 
@@ -66,11 +79,17 @@ Open <http://localhost:3000>. The frontend forwards `/api` requests to the backe
 
 **Built-in samples:** `PTB-XL_lead_ii_normal.csv` and `PTB-XL_lead_ii_abnormal.csv` in `sample_data/timeseries/`. Each is a single Lead II ECG labeled Normal or Abnormal.
 
-**Available explainers:** Gradient, Gradient × Input, SmoothGrad, VarGrad, Integrated Gradients, Grad-CAM, Guided Grad-CAM, LRP (Uniform Epsilon), LRP (Epsilon+), LRP (Epsilon-Gamma-Box), LRP (Alpha2-Beta1), RAP, LIME, and KernelSHAP.
+**Available explainers:**
 
-**Evaluation metrics:** The four XAI properties use 0–1 scores, where higher is better. The raw metric and normalized score are retained.
+| Model | Available explainers |
+| --- | --- |
+| PTB-XL Lead II classifier | Gradient, Gradient × Input, SmoothGrad, VarGrad, Integrated Gradients, Grad-CAM, Guided Grad-CAM, LRP (Uniform Epsilon), LRP (Epsilon+), LRP (Epsilon-Gamma-Box), LRP (Alpha2-Beta1), RAP, LIME, KernelSHAP |
 
-- **Robustness — Max-Sensitivity:** Maximum relative attribution change over small input perturbations. Score: `1 / (1 + sensitivity)`.
-- **Faithfulness — AbPC:** Area between MoRF and LeRF target-class probability curves as features are removed in attribution order. Score: `(AbPC + 1) / 2`.
-- **Compactness — Complexity (Entropy):** Shannon entropy of normalized absolute attribution over all input samples. Score: `1 - entropy / log(N)`.
-- **Correctness — MuFidelity:** Rank correlation between attribution sums for random feature subsets and the model output decrease when those subsets are removed. This measures contribution to the model output, not agreement with medical ground truth. Score: `(MuFidelity + 1) / 2`.
+**Evaluation metrics:** All four XAI properties use 0–1 scores, and higher is better. Both raw metrics and normalized scores are retained.
+
+| Property | Metric and meaning | Normalized score |
+| --- | --- | --- |
+| Robustness | **Max-Sensitivity:** Maximum relative attribution change over small input perturbations. | `1 / (1 + sensitivity)` |
+| Faithfulness | **AbPC:** Area between MoRF and LeRF target-class probability curves as features are removed in attribution order. | `(AbPC + 1) / 2` |
+| Compactness | **Complexity (Entropy):** Shannon entropy of normalized absolute attribution over all input samples. `N` is the number of attribution features. | `1 - entropy / log(N)` |
+| Correctness | **MuFidelity:** Rank correlation between attribution sums for random feature subsets and the model output decrease when those subsets are removed. It measures contribution to the model output, not agreement with medical ground truth. | `(MuFidelity + 1) / 2` |
