@@ -308,11 +308,12 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
   const visibleCards = task === "timeseries" ? 2 : task === "text" ? 3 : 4;
   const stripCardWidth = `calc((100% - ${0.75 * (visibleCards - 1)}rem) / ${visibleCards})`;
   const cardWidth = isHeartRate ? `min(100%, max(16rem, ${stripCardWidth}))` : stripCardWidth;
+  const textFeaturedLayout = task === "text" && Boolean(featuredPredictionPanel);
 
   return (
-    <div className={`flex flex-col${className ? ` ${className}` : ""}`}>
+    <div className={`${textFeaturedLayout ? "grid min-h-0 grid-rows-[minmax(0,2fr)_minmax(0,3fr)] gap-y-3" : "flex flex-col"}${className ? ` ${className}` : ""}`}>
       {featuredPredictionPanel && (
-        <div className={`mb-3 min-h-0 ${task === "text" ? "flex-[0.8]" : "flex-[1.1]"}`}>
+        <div className={`min-h-0 ${textFeaturedLayout ? "" : `mb-3 ${task === "text" ? "flex-[1.2]" : "flex-[1.1]"}`}`}>
           {topExplainer ? (
             <ResultCard
               key={topExplainer.explainer_name}
@@ -333,7 +334,7 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
         </div>
       )}
       <ProgressIndicator job={job} loading={loading} />
-      <section className={`flex min-h-0 min-w-0 flex-col ${featuredPredictionPanel ? `rounded-xl border border-gray-200 bg-white p-3 shadow-sm ${task === "text" ? "flex-[1.2]" : "flex-1"}` : "flex-1"}`}>
+      <section className={`flex min-h-0 min-w-0 flex-col ${featuredPredictionPanel ? `rounded-xl border border-gray-200 bg-white p-3 shadow-sm ${textFeaturedLayout ? "" : "flex-1"}` : "flex-1"}`}>
         <div className="flex shrink-0 items-center justify-between mb-2">
           <div className="flex items-center gap-2 min-w-0">
             <h3 className="text-base font-semibold text-gray-700 flex-shrink-0">
