@@ -7,7 +7,7 @@ body {
 }
 
 html:has(.explanation-page) {
-  font-size: clamp(1rem, calc(0.6rem + 0.5vw), 1.25rem);
+  font-size: clamp(1rem, min(calc(0.6rem + 0.5vw), calc(0.8rem + 0.5dvh)), 1.25rem);
 }
 
 .explanation-width {
@@ -16,7 +16,7 @@ html:has(.explanation-page) {
 
 @media (min-width: 1100px) {
   .explanation-width {
-    width: 80%;
+    width: 90%;
   }
 }
 
@@ -42,8 +42,8 @@ html:has(.explanation-page) {
 @media (min-width: 1024px) {
   .ecg-results-layout {
     container-type: size;
-    --ecg-top-controls-height: 9.375rem;
-    --ecg-result-card-controls-height: 17.375rem;
+    --ecg-top-controls-height: clamp(5rem, 16dvh, 9.375rem);
+    --ecg-result-card-controls-height: clamp(10rem, 27dvh, 17.375rem);
     --ecg-wave-height: max(
       3.375rem,
       calc((100cqh - var(--ecg-top-controls-height) - var(--ecg-results-controls-height) - var(--ecg-panel-gap)) / 2)
@@ -53,14 +53,14 @@ html:has(.explanation-page) {
 
 @media (min-width: 1280px) {
   .ecg-results-layout {
-    --ecg-top-controls-height: 9.375rem;
-    --ecg-result-card-controls-height: 16.875rem;
+    --ecg-top-controls-height: clamp(5rem, 16dvh, 9.375rem);
+    --ecg-result-card-controls-height: clamp(10rem, 27dvh, 16.875rem);
   }
 }
 
 @media (min-width: 1280px) and (min-height: 850px) {
   .ecg-results-layout {
-    --ecg-top-controls-height: 7.625rem;
+    --ecg-top-controls-height: clamp(5rem, 13dvh, 7.625rem);
     --ecg-result-card-controls-height: 16.875rem;
   }
 }

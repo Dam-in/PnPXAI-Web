@@ -273,10 +273,10 @@ export default function Home() {
         onHide={() => setShowArchToast(false)}
       />
 
-      <main className={`explanation-width mx-auto flex min-h-0 flex-1 overflow-y-auto px-4 pt-4 md:overflow-hidden md:pt-6 min-[1100px]:px-0 ${groupedForecast ? "pb-2" : "pb-6"}`}>
-        <div className="flex min-w-0 flex-1 flex-col items-stretch gap-4 md:h-full md:flex-row md:gap-6">
+      <main className={`explanation-width mx-auto flex min-h-0 flex-1 overflow-y-auto px-4 pt-4 lg:overflow-hidden lg:pt-6 min-[1100px]:px-0 ${groupedForecast ? "pb-2" : "pb-6"}`}>
+        <div className="flex min-w-0 flex-1 flex-col items-stretch gap-4 lg:h-full lg:flex-row lg:gap-6">
           {/* Left Panel */}
-          <div className="flex shrink-0 flex-col gap-2 md:min-h-0 md:w-[clamp(15rem,22%,22rem)] md:overflow-y-auto">
+          <div className="flex shrink-0 flex-col gap-2 lg:min-h-0 lg:w-[clamp(15rem,22%,22rem)] lg:overflow-y-auto">
             <TaskSelector selected={task} onSelect={handleTaskChange} disabled={busy} />
             <ModelDataSelector
               task={task}
@@ -359,7 +359,7 @@ export default function Home() {
           </div>
 
           {/* Right Panel */}
-          <div className={`flex min-w-0 flex-1 flex-col gap-4 md:min-h-0 ${job?.heart_rate ? "ecg-results-layout" : ""} ${job || loading ? "min-h-[42rem]" : "min-h-0"} ${hasTimeSeriesOutput ? "overflow-y-auto" : "overflow-hidden"}`}>
+          <div className={`flex min-w-0 flex-1 flex-col gap-4 lg:min-h-0 ${job?.heart_rate ? "ecg-results-layout" : ""} ${job || loading ? "min-h-[42rem] lg:min-h-0" : "min-h-0"} ${hasTimeSeriesOutput ? "overflow-y-auto" : "overflow-hidden"}`}>
             {!job && !loading && <WelcomePanel />}
 
             {job?.heart_rate && (

@@ -46,7 +46,7 @@ function getRankScore(
 }
 
 // The expanded text grid scrolls independently and keeps a full-height heatmap per card.
-const TEXT_CARD_HEIGHT = 580;
+const TEXT_CARD_HEIGHT = "clamp(24rem, 68dvh, 38rem)";
 
 function rerank(results: ExplainerResult[], weights: Record<string, number>, task: TaskType): ExplainerResult[] {
   const completed = results.filter((r) => r.status === "completed").map((r) => ({ ...r }));
@@ -287,8 +287,8 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
               next row, with rows sized so two of them fill the viewport — except text,
               which needs its own full card height (half a viewport clipped the metrics). */}
           <div
-            className={`grid gap-3 ${task === "timeseries" || task === "text" ? "grid-cols-3" : "grid-cols-5"}`}
-            style={{ gridAutoRows: isGroupedForecast ? "max(27rem, calc((100dvh - 120px) / 2))" : isHeartRate ? "calc(var(--ecg-wave-height) + var(--ecg-result-card-controls-height))" : task === "text" ? `${TEXT_CARD_HEIGHT}px` : "calc((100vh - 61px - 48px - 16px) / 2)" }}
+            className={`grid gap-3 ${task === "text" ? "grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3" : task === "timeseries" ? "grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3" : "grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5"}`}
+            style={{ gridAutoRows: isGroupedForecast ? "max(27rem, calc((100dvh - 120px) / 2))" : isHeartRate ? "calc(var(--ecg-wave-height) + var(--ecg-result-card-controls-height))" : task === "text" ? TEXT_CARD_HEIGHT : "calc((100dvh - 61px - 48px - 16px) / 2)" }}
           >
             {rankedResults.map((r, i) => (
               <div key={r.explainer_name} className="animate-card-in h-full" style={{ animationDelay: `${i * 60}ms` }}>

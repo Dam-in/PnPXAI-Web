@@ -698,7 +698,10 @@ export default function PredictionInfo({ dataUrl, predictions, forecast, task, m
           <section className={`flex min-h-0 min-w-0 flex-col gap-1.5 ${task === "text" ? "col-start-1 row-start-1" : ""}`}>
             <h3 className={sectionLabel}>Input</h3>
             {task === "text" ? (
-              <div className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border bg-gray-50 p-2.5 font-hand font-light text-[1.375rem] leading-snug text-gray-800">
+              <div
+                className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border bg-gray-50 p-2.5 font-hand font-light leading-snug text-gray-800"
+                style={{ fontSize: "clamp(1rem, min(1.2vw, 1.7dvh), 1.375rem)" }}
+              >
                 {textContent ?? "Loading..."}
               </div>
             ) : dataUrl && (
