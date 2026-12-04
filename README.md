@@ -87,20 +87,22 @@ Open <http://localhost:3000>. The frontend forwards `/api` requests to the backe
 
 ## Time-Series ECG Classification
 
-**Model:**
+**Models:**
 
-- MOMENT — the name shown in the UI. The Normal/Abnormal Lead II classification uses a one-dimensional residual CNN (not MOMENT-1-small); it classifies a 10-second, 100 Hz ECG (1,000 samples).
+- MOMENT-1-small fine-tuned on PTB-XL for Normal/Abnormal Lead II ECG classification (10 seconds at 100 Hz).
 
 **Sample datasets:**
 
 - Normal — single Lead II ECG
 - Abnormal — single Lead II ECG
 
+The MOMENT classifier checkpoint is trained locally (model weights are not stored in Git). With PTB-XL 1.0.3 records100 and `scp_statements.csv` available, run `python -m backend.scripts.train_moment_ecg_diagnosis --data-root <ptb-xl-1.0.3> --statements <ptb-xl-1.0.3/scp_statements.csv>`. Run `python -m backend.scripts.precompute_samples timeseries` to tune every MOMENT explainer for each built-in sample and cache those results locally.
+
 **Available explainers:**
 
 | Model | Available explainers |
 | --- | --- |
-| MOMENT | Gradient, Gradient × Input, SmoothGrad, VarGrad, Integrated Gradients, Grad-CAM, Guided Grad-CAM, LRP (Uniform Epsilon), LRP (Epsilon+), LRP (Epsilon-Gamma-Box), LRP (Alpha2-Beta1), RAP, LIME, KernelSHAP |
+| MOMENT-1-small ECG classifier | Gradient, Gradient × Input, SmoothGrad, VarGrad, Integrated Gradients, LIME, KernelSHAP, LRP (Uniform Epsilon) |
 
 **Evaluation metrics:**
 
@@ -113,7 +115,7 @@ Open <http://localhost:3000>. The frontend forwards `/api` requests to the backe
 
 ## Notes
 
-- Explainers are detected for the selected model.
+- Only explainers implemented and runtime-verified for the selected model are shown. RAP is omitted for MOMENT because its relevance propagation fails on the model's traced graph.
 - Image Sensitivity and Complexity are sign-reversed in the stored ranking values; preferred directions in the table refer to the raw metrics.
 - Text metrics exclude padding and special tokens. Signed explainers use signed attribution; directionless explainers use absolute attribution.
 - Text and ECG results retain both raw metric values and normalized scores. ECG Correctness measures contribution to the model output, not agreement with medical ground truth.
