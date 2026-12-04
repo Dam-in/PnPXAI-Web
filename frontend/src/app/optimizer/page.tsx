@@ -7,7 +7,6 @@ import ModelSelector from "@/components/ModelSelector";
 import DataInput from "@/components/DataInput";
 import { getExplainers } from "@/lib/api";
 import NavBar from "@/components/NavBar";
-import PredictionInfo from "@/components/PredictionInfo";
 import { getOptimizerHandoff } from "@/lib/optimizerHandoff";
 
 const BASE = "/api";
@@ -16,7 +15,14 @@ interface ParamDef {
   name: string;
   type: string;
   default: any;
+  options?: string[];
 }
+
+const POSTPROCESSOR_POOLING_METHODS = [
+  "sumpos", "sumabs", "l1norm", "maxnorm", "l2norm", "l2normsq",
+  "possum", "posmaxnorm", "posl2norm", "posl2normsq", "identity",
+];
+const POSTPROCESSOR_NORMALIZATION_METHODS = ["minmax", "identity"];
 
 interface OptResult {
   record_id: string;
@@ -63,16 +69,17 @@ function computeDisplayMetrics(metrics: Record<string, number | null> | undefine
 function MetricDisplay({ metrics, taskType }: { metrics: Record<string, number | null>; taskType: string }) {
   const items = computeDisplayMetrics(metrics, taskType);
   return (
-    <div className={`grid gap-1.5 ${items.length > 3 ? "grid-cols-4" : "grid-cols-3"}`}>
+    <div className={`grid h-full min-h-0 gap-1 ${items.length > 2 ? "grid-cols-2 grid-rows-2" : "grid-cols-2 grid-rows-1"}`}>
       {items.map(({ label, value, missing }) => (
-        <div key={label} className="bg-gray-50 rounded px-2 py-1 text-center">
-          <p className="text-xs text-gray-400">{label}</p>
+        <div key={label} className="flex min-h-0 min-w-0 items-center justify-between gap-1 rounded bg-gray-50 px-2 py-0.5">
+          <p className="min-w-0 truncate leading-tight text-gray-500" style={{ fontSize: "clamp(0.625rem, 18cqh, 0.875rem)" }}>{label}</p>
           <p
-            className={`text-xs font-mono font-medium ${missing ? "text-gray-400 italic" : "text-gray-700"}`}
+            className={`shrink-0 font-mono font-semibold leading-tight tabular-nums ${missing ? "text-gray-400 italic" : "text-gray-700"}`}
+            style={{ fontSize: "clamp(0.6875rem, 20cqh, 1rem)" }}
             title={missing ? `${label} is not available for this explainer — counted as 0` : undefined}
           >
             {Number(value).toFixed(4)}
-            {missing && <span className="ml-0.5 not-italic text-[9px] align-super">n/a</span>}
+            {missing && <span className="ml-0.5 not-italic text-[10px] align-super">n/a</span>}
           </p>
         </div>
       ))}
@@ -120,14 +127,12 @@ function ZoomModal({ src, alt, onClose }: { src: string; alt: string; onClose: (
 }
 
 export default function OptimizerPage() {
+  const [embedded, setEmbedded] = useState(false);
   const [task, setTask] = useState<TaskType | "">("");
   const [model, setModel] = useState("");
   const [explainer, setExplainer] = useState("");
   const [explainers, setExplainers] = useState<ExplainerInfo[]>([]);
   const [inputFile, setInputFile] = useState<File | Blob | null>(null);
-  const [inputPreview, setInputPreview] = useState<string | null>(null);
-  const [sourceDataUrl, setSourceDataUrl] = useState<string | null>(null);
-  const [sourcePredictions, setSourcePredictions] = useState<{ class_name: string; probability: number }[] | null>(null);
   const [zoomSrc, setZoomSrc] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [customLoading, setCustomLoading] = useState(false);
@@ -142,6 +147,23 @@ export default function OptimizerPage() {
   const autoRunRef = useRef(false);
   const autoRunParamsRef = useRef<{ task: string; model: string; explainer: string } | null>(null);
 
+  const editableParams: ParamDef[] = optResult ? [
+    ...(optResult.available_params ?? []),
+    ...Object.entries(optResult.optimized_params ?? {})
+      .filter(([name]) => !(optResult.available_params ?? []).some((parameter) => parameter.name === name))
+      .map(([name, value]) => ({
+        name,
+        type: name.endsWith(".method") ? "choice" : typeof value,
+        default: value,
+        ...(name.endsWith("pooling_fn.method") ? {
+          options: optResult.task === "timeseries" ? ["identity"] : POSTPROCESSOR_POOLING_METHODS,
+        } : {}),
+        ...(name.endsWith("normalization_fn.method") ? {
+          options: optResult.task === "timeseries" ? ["identity"] : POSTPROCESSOR_NORMALIZATION_METHODS,
+        } : {}),
+      })),
+  ] : [];
+
   useEffect(() => {
     if (!task || !model) return;
     getExplainers(task, model).then(setExplainers).catch(console.error);
@@ -154,16 +176,21 @@ export default function OptimizerPage() {
   // Pre-fill from URL params (coming from ResultCard "Optimize" button)
   useEffect(() => {
     if (typeof window === "undefined") return;
+    setEmbedded(new URLSearchParams(window.location.search).get("embedded") === "1");
     const params = new URLSearchParams(window.location.search);
     const t = params.get("task");
     const m = params.get("model");
     const e = params.get("explainer");
     const dataUrl = params.get("data_url");
     const vizUrl = params.get("viz_url");
+    let currentParams: Record<string, any> = {};
+    try {
+      const parsed = JSON.parse(params.get("current_params") ?? "{}");
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) currentParams = parsed;
+    } catch {}
     if (t) setTask(t as TaskType);
     if (m) setModel(m);
     if (e) setExplainer(e);
-    if (dataUrl) setSourceDataUrl(dataUrl);
 
     // If we have an existing viz_url from ResultCard, display it immediately without running optimization
     if (vizUrl && t && m && e) {
@@ -176,17 +203,6 @@ export default function OptimizerPage() {
 
       if (handoffMatches) {
         setInputFile(handoff!.file);
-        if (t === "image") setInputPreview(URL.createObjectURL(handoff!.file));
-        if (handoff!.predictions) setSourcePredictions(handoff!.predictions);
-      } else if (dataUrl) {
-        // Fetch predictions from job API if dataUrl contains a job_id
-        const jobIdMatch = dataUrl.match(/\/api\/jobs\/([^/]+)\//);
-        if (jobIdMatch) {
-          fetch(`${BASE}/jobs/${jobIdMatch[1]}`)
-            .then((r) => r.json())
-            .then((job) => { if (job.predictions) setSourcePredictions(job.predictions); })
-            .catch(() => {});
-        }
       }
 
       const mu_fidelity = params.get("mu_fidelity");
@@ -204,20 +220,21 @@ export default function OptimizerPage() {
         .then((r) => r.json())
         .then((availableParams) => {
           const defaultParams = Object.fromEntries(availableParams.map((p: ParamDef) => [p.name, p.default]));
+          const appliedParams = { ...defaultParams, ...currentParams };
           setOptResult({
             record_id: "",
             task: t,
             model_name: m,
             explainer_name: e,
             default_params: defaultParams,
-            optimized_params: defaultParams,
+            optimized_params: appliedParams,
             default_metrics: existingMetrics,
             optimized_metrics: existingMetrics,
             available_params: availableParams,
             predictions: [],
             visualization_url: vizUrl,
           });
-          setCustomParams(defaultParams);
+          setCustomParams(appliedParams);
         })
         .catch(() => {
           setOptResult({
@@ -226,7 +243,7 @@ export default function OptimizerPage() {
             model_name: m,
             explainer_name: e,
             default_params: {},
-            optimized_params: {},
+            optimized_params: currentParams,
             default_metrics: existingMetrics,
             optimized_metrics: existingMetrics,
             available_params: [],
@@ -239,10 +256,7 @@ export default function OptimizerPage() {
       if (!handoffMatches) {
         fetch(dataUrl ?? vizUrl)
           .then((r) => r.blob())
-          .then((blob) => {
-            setInputFile(blob);
-            if (t === "image") setInputPreview(URL.createObjectURL(blob));
-          })
+          .then((blob) => setInputFile(blob))
           .catch((err) => {
             console.error(err);
             setError("원본 데이터를 불러오지 못했습니다. 백엔드 서버가 켜져 있는지 확인 후 새로고침해 주세요.");
@@ -257,10 +271,7 @@ export default function OptimizerPage() {
       autoRunParamsRef.current = { task: t, model: m, explainer: e };
       fetch(dataUrl)
         .then((r) => r.blob())
-        .then((blob) => {
-          setInputFile(blob);
-          if (t === "image") setInputPreview(URL.createObjectURL(blob));
-        })
+        .then((blob) => setInputFile(blob))
         .catch((err) => {
           console.error(err);
           autoRunRef.current = false;
@@ -307,8 +318,6 @@ export default function OptimizerPage() {
     setOptResult(null);
     setCustomResult(null);
     setRestoredRecordId(null);
-    setSourceDataUrl(null);
-    setSourcePredictions(null);
   };
 
   const handleOptimize = async () => {
@@ -318,8 +327,6 @@ export default function OptimizerPage() {
     setOptResult(null);
     setCustomResult(null);
     setRestoredRecordId(null);
-    setSourceDataUrl(null);
-    setSourcePredictions(null);
 
     const formData = new FormData();
     formData.append("file", inputFile);
@@ -412,8 +419,10 @@ export default function OptimizerPage() {
     setTask(record.task as TaskType);
     setModel(record.model_name);
     setExplainer(record.explainer_name);
-    setSourceDataUrl(`${BASE}/optimizer/history/${record.record_id}/input`);
-    setSourcePredictions(record.predictions ?? null);
+    fetch(`${BASE}/optimizer/history/${record.record_id}/input`)
+      .then((response) => response.blob())
+      .then(setInputFile)
+      .catch(() => setError("Could not restore the original input data."));
     setOptResult({
       record_id: record.record_id,
       task: record.task,
@@ -431,21 +440,21 @@ export default function OptimizerPage() {
   };
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden">
+    <div className="h-screen flex flex-col overflow-hidden bg-gray-50">
       {zoomSrc && <ZoomModal src={zoomSrc} alt="XAI Result" onClose={() => setZoomSrc(null)} />}
-      <NavBar />
+      {!embedded && <NavBar contentClassName="explanation-width px-4 min-[1100px]:px-0" />}
 
-      <main className="flex-1 overflow-hidden max-w-[1600px] w-full mx-auto px-6 py-6">
-        <div className="flex gap-6 h-full">
+      <main className={`${embedded ? "w-full max-w-none px-0 py-0" : "explanation-width mx-auto px-4 py-4 min-[1100px]:px-0 min-[1100px]:py-6"} flex min-h-0 flex-1 overflow-hidden`}>
+        <div className={`flex min-w-0 h-full ${embedded ? "w-full gap-0" : "gap-6"}`}>
           {/* Left Panel */}
-          <div className="w-72 flex-shrink-0 flex flex-col gap-4 overflow-y-auto pr-1">
+          {!embedded && <div className="w-72 flex-shrink-0 flex flex-col gap-4 overflow-y-auto pr-1">
             <TaskSelector selected={task} onSelect={handleTaskChange} disabled={loading} />
 
             {task && !restoredRecordId && (
               <>
                 <ModelSelector task={task} selected={model} onSelect={(m) => { setModel(m); setExplainer(""); }} disabled={loading} />
 
-                <DataInput task={task} model={model} onDataReady={(data, preview) => { setInputFile(data); setInputPreview(preview); }} disabled={loading} />
+                <DataInput task={task} model={model} onDataReady={(data) => setInputFile(data)} disabled={loading} />
 
                 {model && (
                   <div className="space-y-2">
@@ -551,47 +560,29 @@ export default function OptimizerPage() {
                 </div>
               </div>
             )}
-          </div>
+          </div>}
 
           {/* Right Panel */}
-          <div className="flex-1 overflow-y-auto">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             {!optResult && !loading && (
-              <div className="text-center py-20 text-gray-400">
-                <svg className="mx-auto h-12 w-12 mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                </svg>
-                <p className="text-sm">Select task, data, model, and explainer, then click &quot;Run Optimization&quot;</p>
-                <p className="text-xs mt-1">Or click a recent session to resume</p>
-              </div>
+              error ? (
+                <div className="mx-auto my-auto max-w-xl rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+              ) : (
+                <div className="py-20 text-center text-gray-400">
+                  <p className="text-sm">Select task, data, model, and explainer, then click &quot;Run Optimization&quot;</p>
+                  <p className="mt-1 text-xs">Or click a recent session to resume</p>
+                </div>
+              )
             )}
 
             {loading && (
               <div className="flex flex-col items-center justify-center py-20 gap-6">
-                {/* Concentric spinning rings */}
                 <div className="relative w-20 h-20 flex items-center justify-center">
                   <div className="absolute inset-0 rounded-full border-2 border-transparent border-t-green-200 border-r-green-200 animate-spin" style={{ animationDuration: "3s" }} />
                   <div className="absolute inset-[5px] rounded-full border-2 border-transparent border-t-green-400 border-l-green-400 animate-spin" style={{ animationDuration: "1.5s", animationDirection: "reverse" }} />
                   <div className="absolute inset-[10px] rounded-full border-2 border-transparent border-t-green-600 animate-spin" style={{ animationDuration: "0.75s" }} />
                   <div className="w-2.5 h-2.5 rounded-full bg-green-500 animate-pulse" />
                 </div>
-
-                {/* Equalizer bars */}
-                <div className="flex items-end gap-px" style={{ height: "28px" }}>
-                  {[45, 85, 35, 100, 60, 75, 40, 90, 55, 70, 50, 80].map((h, i) => (
-                    <div
-                      key={i}
-                      className="w-1.5 rounded-t-sm animate-bounce"
-                      style={{
-                        height: `${h}%`,
-                        backgroundColor: `rgba(34, 197, 94, ${0.2 + i * 0.065})`,
-                        animationDelay: `${i * 65}ms`,
-                        animationDuration: `${520 + (i % 4) * 130}ms`,
-                      }}
-                    />
-                  ))}
-                </div>
-
                 <div className="text-center">
                   <p className="text-sm font-medium text-gray-700">Running Optimization</p>
                   <p className="text-xs text-gray-400 mt-1">Searching for the best parameters...</p>
@@ -600,147 +591,119 @@ export default function OptimizerPage() {
             )}
 
             {optResult && (
-              <div className="space-y-4">
-                <PredictionInfo
-                  dataUrl={inputPreview ?? sourceDataUrl}
-                  predictions={sourcePredictions ?? optResult.predictions}
-                  task={optResult.task as TaskType}
-                  modelName={optResult.model_name}
-                />
-
-                <div className="grid grid-cols-2 gap-4">
-                  {/* Left: Optimized - FIXED */}
-                  <div className="bg-white rounded-xl border-2 border-green-200 p-4 flex flex-col gap-3">
-                    <h3 className="text-sm font-semibold text-green-700 flex items-center gap-1.5">
-                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                      </svg>
-                      Auto-Optimized Result
-                      <span className="ml-1 px-2.5 py-0.5 rounded-full bg-green-100 text-green-800 text-sm font-semibold">
-                        {explainers.find(e => e.name === optResult.explainer_name)?.display_name ?? optResult.explainer_name}
+              <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 items-stretch gap-4 md:grid-cols-2 md:grid-rows-1">
+                {/* Existing explanation */}
+                <section className="flex h-full min-h-0 min-w-0 flex-col gap-3 rounded-xl border-2 border-dashed border-gray-300 bg-white p-4 shadow-sm">
+                  <div>
+                    <div className="flex min-w-0 items-baseline gap-2">
+                      <h3 className="shrink-0 text-lg font-semibold uppercase tracking-wide text-slate-700">Current Result</h3>
+                      <span className="min-w-0 truncate text-2xl font-bold text-slate-800">
+                        {explainers.find((item) => item.name === (optResult.explainer_name || explainer))?.display_name ?? optResult.explainer_name ?? explainer}
                       </span>
-                    </h3>
-                    {optResult.visualization_url && (
-                      <div className="bg-gray-50 rounded-lg overflow-hidden relative group flex-1">
-                        <img src={optResult.visualization_url} alt="Optimized XAI" className="w-full max-h-[calc(100vh-560px)] object-contain cursor-zoom-in" onClick={() => setZoomSrc(optResult.visualization_url)} />
-                        <a
-                          href={optResult.visualization_url}
-                          download={buildDownloadName(optResult.optimized_params, optResult.explainer_name)}
-                          className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity bg-white/90 rounded-md px-2 py-1 text-xs text-gray-600 hover:text-gray-900 shadow-sm flex items-center gap-1"
-                        >
-                          <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
-                          Download
-                        </a>
-                      </div>
-                    )}
-                    <div className="grid items-stretch divide-x divide-gray-100 border border-gray-100 rounded-lg overflow-hidden" style={{ gridTemplateColumns: "2fr 3fr" }}>
-                      <div className="p-2">
-                        <p className="text-xs font-semibold text-gray-500 mb-1">PARAMETERS</p>
-                        <div className="space-y-0.5">
-                          {Object.entries(optResult.optimized_params ?? {}).length === 0 && (
-                            <p className="text-xs text-gray-400 italic">None</p>
-                          )}
-                          {Object.entries(optResult.optimized_params ?? {}).map(([k, v]) => (
-                            <div key={k} className="flex justify-between text-xs gap-2">
-                              <span className="text-gray-500 truncate">{k}</span>
-                              <span className="font-mono text-gray-700 flex-shrink-0">{String(v)}</span>
+                    </div>
+                  </div>
+                  {optResult.visualization_url ? (
+                    <div className="group relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-lg bg-slate-50">
+                      <img src={optResult.visualization_url} alt="Current explanation" className="h-full w-full cursor-zoom-in object-contain" onClick={() => setZoomSrc(optResult.visualization_url)} />
+                      <a href={optResult.visualization_url} download={buildDownloadName(optResult.optimized_params, optResult.explainer_name)} className="absolute right-2 top-2 flex items-center gap-1 rounded-md bg-white/90 px-2 py-1 text-xs text-gray-600 opacity-0 shadow-sm transition-opacity group-hover:opacity-100 hover:text-gray-900">
+                        <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+                        Download
+                      </a>
+                    </div>
+                  ) : (
+                    <div className="flex min-h-0 flex-1 items-center justify-center rounded-lg bg-slate-50 text-xs text-gray-400">No current visualization</div>
+                  )}
+                  <div className="grid min-h-0 flex-[0_0_25%] grid-cols-1 grid-rows-2 gap-1 overflow-hidden rounded-lg border border-slate-200 p-2">
+                    <div className="flex min-h-0 flex-col overflow-hidden" style={{ containerType: "size" }}>
+                      <p className="mb-1 text-sm font-semibold uppercase tracking-wide text-gray-600">CURRENT HYPERPARAMETERS</p>
+                      {Object.entries(optResult.optimized_params ?? {}).length === 0 ? <p className="text-sm italic text-gray-400">Default settings</p> : (
+                        <div className="flex min-h-0 flex-1 flex-col justify-evenly gap-1 overflow-hidden">
+                          {Object.entries(optResult.optimized_params ?? {}).map(([key, value]) => (
+                            <div key={key} className="flex min-h-0 flex-1 items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-2">
+                              <span className="min-w-0 truncate text-gray-600" style={{ fontSize: "clamp(0.75rem, 14cqh, 1rem)" }}>{key}</span>
+                              <span className="shrink-0 font-mono font-medium text-gray-800" style={{ fontSize: "clamp(0.75rem, 14cqh, 1rem)" }}>{String(value)}</span>
                             </div>
                           ))}
                         </div>
-                      </div>
-                      <div className="p-2">
-                        <p className="text-xs font-semibold text-gray-500 mb-1">METRICS</p>
-                        <MetricDisplay metrics={optResult.optimized_metrics} taskType={optResult.task} />
-                      </div>
+                      )}
+                    </div>
+                    <div className="flex min-h-0 flex-col overflow-hidden" style={{ containerType: "size" }}>
+                      <p className="mb-1 shrink-0 font-semibold uppercase leading-tight tracking-wide text-gray-600" style={{ fontSize: "clamp(0.625rem, 18cqh, 0.875rem)" }}>EVALUATION METRICS</p>
+                      <div className="min-h-0 flex-1"><MetricDisplay metrics={optResult.optimized_metrics} taskType={optResult.task} /></div>
                     </div>
                   </div>
+                </section>
 
-                  {/* Right: Custom - UPDATES */}
-                  <div className="bg-white rounded-xl border-2 border-blue-200 p-4 flex flex-col gap-3">
-                    <div className="flex items-center justify-between mb-3">
-                      <h3 className="text-sm font-semibold text-blue-700 flex items-center gap-1">
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                        </svg>
-                        User-Tuned Result
-                      </h3>
-                      <button
-                        onClick={handleCustomRun}
-                        disabled={customLoading}
-                        className="px-4 py-1.5 rounded-lg text-xs font-semibold text-white bg-blue-500 hover:bg-blue-600 disabled:bg-gray-300 transition-colors"
-                      >
-                        {customLoading ? "Running..." : "Run"}
-                      </button>
+                {/* New parameters and their resulting explanation */}
+                <section className="flex h-full min-h-0 min-w-0 flex-col gap-3 rounded-xl border-2 border-dashed border-[#6519AC]/50 bg-white p-4 shadow-sm">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-lg font-semibold uppercase tracking-wide text-[#6519AC]">Custom Section</h3>
                     </div>
-                    {/* Image area */}
+                    <button onClick={handleCustomRun} disabled={customLoading} className="shrink-0 rounded-lg bg-[#6519AC] px-4 py-2 text-xs font-semibold text-white shadow-[0_3px_0_#4b137f] transition-all hover:bg-[#571594] active:translate-y-[2px] active:shadow-[0_1px_0_#4b137f] disabled:cursor-not-allowed disabled:bg-gray-300 disabled:shadow-none">
+                      {customLoading ? "RUNNING…" : "RUN"}
+                    </button>
+                  </div>
+
+                  <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-lg bg-gray-50">
                     {customLoading ? (
-                      <div className="bg-gray-50 rounded-lg h-[calc(100vh-560px)] flex flex-col items-center justify-center gap-4">
-                        <div className="relative w-14 h-14 flex items-center justify-center">
-                          <div className="absolute inset-0 rounded-full border-2 border-transparent border-t-blue-200 border-r-blue-200 animate-spin" style={{ animationDuration: "3s" }} />
-                          <div className="absolute inset-[5px] rounded-full border-2 border-transparent border-t-blue-400 border-l-blue-400 animate-spin" style={{ animationDuration: "1.5s", animationDirection: "reverse" }} />
-                          <div className="absolute inset-[10px] rounded-full border-2 border-transparent border-t-blue-600 animate-spin" style={{ animationDuration: "0.75s" }} />
-                          <div className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
-                        </div>
-                        <p className="text-xs text-gray-400">Applying parameters...</p>
-                      </div>
+                      <div className="flex flex-col items-center gap-4 text-xs text-gray-400"><div className="h-12 w-12 animate-spin rounded-full border-2 border-transparent border-t-[#6519AC] border-r-purple-200" />Applying new hyperparameters…</div>
                     ) : customResult?.visualization_url ? (
-                      <div className="bg-gray-50 rounded-lg overflow-hidden relative group flex-1">
-                        <img src={customResult.visualization_url} alt="Custom XAI" className="w-full max-h-[calc(100vh-560px)] object-contain cursor-zoom-in" onClick={() => setZoomSrc(customResult.visualization_url)} />
-                        <a
-                          href={customResult.visualization_url}
-                          download={buildDownloadName(customParams, optResult.explainer_name)}
-                          className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity bg-white/90 rounded-md px-2 py-1 text-xs text-gray-600 hover:text-gray-900 shadow-sm flex items-center gap-1"
-                        >
-                          <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+                      <div className="group relative h-full w-full">
+                        <img src={customResult.visualization_url} alt="Explanation with new hyperparameters" className="h-full w-full cursor-zoom-in object-contain" onClick={() => setZoomSrc(customResult.visualization_url)} />
+                        <a href={customResult.visualization_url} download={buildDownloadName(customParams, optResult.explainer_name)} className="absolute right-2 top-2 flex items-center gap-1 rounded-md bg-white/90 px-2 py-1 text-xs text-gray-600 opacity-0 shadow-sm transition-opacity group-hover:opacity-100 hover:text-gray-900">
+                          <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
                           Download
                         </a>
                       </div>
                     ) : (
-                      <div className="bg-gray-50 rounded-lg h-[calc(100vh-560px)] flex items-center justify-center text-xs text-gray-400">
-                        Adjust parameters and click &quot;Run&quot; to see result
-                      </div>
+                      <p className="px-4 text-center text-xs text-gray-400">Run the explainer to see how the output changes</p>
                     )}
-                    {/* Parameters + Metrics — pinned to bottom */}
-                    <div className="grid items-stretch divide-x divide-gray-100 border border-gray-100 rounded-lg overflow-hidden" style={{ gridTemplateColumns: "2fr 3fr" }}>
-                      <div className="p-2">
-                        <p className="text-xs font-semibold text-gray-500 mb-1">PARAMETERS</p>
-                        <div className="space-y-0.5">
-                        {(optResult.available_params || []).length === 0 && (
-                          <p className="text-xs text-gray-400 italic">None</p>
-                        )}
-                        {(optResult.available_params || []).map((p) => (
-                          <div key={p.name} className="flex items-center gap-2">
-                            <label className="text-xs text-gray-500 flex-1 truncate" title={p.name}>{p.name}</label>
-                            <input
-                              type={p.type === "int" || p.type === "float" ? "number" : "text"}
-                              step={p.type === "float" ? "0.01" : p.type === "int" ? "1" : undefined}
-                              value={customParams[p.name] ?? p.default ?? ""}
-                              onChange={(e) => {
-                                const val = p.type === "int" ? parseInt(e.target.value) : p.type === "float" ? parseFloat(e.target.value) : e.target.value;
-                                setCustomParams((prev) => ({ ...prev, [p.name]: val }));
-                              }}
-                              className="w-24 flex-shrink-0 rounded border border-gray-300 px-2 py-0.5 text-xs font-mono focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                            />
-                          </div>
-                        ))}
-                        {customError && (
-                          <div className="bg-red-50 border border-red-200 rounded-lg px-2 py-1.5 text-xs text-red-700 leading-snug">
-                            {customError}
-                          </div>
-                        )}
+                  </div>
+
+                  <div className="grid min-h-0 flex-[0_0_25%] grid-cols-1 grid-rows-2 gap-1 overflow-hidden rounded-lg border border-gray-200 p-2">
+                    <div className="flex min-h-0 flex-col overflow-hidden" style={{ containerType: "size" }}>
+                      <p className="mb-1 shrink-0 font-semibold uppercase leading-tight tracking-wide text-gray-600" style={{ fontSize: "clamp(0.75rem, 14cqh, 1rem)" }}>HYPERPARAMETERS</p>
+                      {editableParams.length === 0 ? <p className="text-sm italic text-gray-400">This explainer has no tunable hyperparameters.</p> : (
+                        <div className="flex min-h-0 flex-1 flex-col justify-evenly gap-1 overflow-hidden">
+                          {editableParams.map((parameter) => (
+                            <div key={parameter.name} className="flex min-h-0 flex-1 items-center gap-2 rounded border border-gray-200 bg-gray-50 px-2">
+                              <label className="min-w-0 flex-1 truncate text-gray-600" style={{ fontSize: "clamp(0.75rem, 14cqh, 1rem)" }} title={parameter.name}>{parameter.name}</label>
+                              {parameter.type === "choice" ? (
+                                <select
+                                  value={customParams[parameter.name] ?? parameter.default ?? ""}
+                                  onChange={(event) => setCustomParams((previous) => ({ ...previous, [parameter.name]: event.target.value }))}
+                                  className="w-[42%] min-w-0 shrink-0 rounded border border-gray-300 bg-white px-2 font-mono focus:border-[#6519AC] focus:ring-1 focus:ring-[#6519AC]"
+                                  style={{ height: "clamp(1.5rem, 34cqh, 2.25rem)", fontSize: "clamp(0.75rem, 14cqh, 1rem)" }}
+                                >
+                                  {!parameter.options?.includes(String(customParams[parameter.name] ?? parameter.default)) && <option value={String(customParams[parameter.name] ?? parameter.default)}>{String(customParams[parameter.name] ?? parameter.default)}</option>}
+                                  {(parameter.options ?? []).map((option) => <option key={option} value={option}>{option}</option>)}
+                                </select>
+                              ) : (
+                                <input
+                                  type={parameter.type === "int" || parameter.type === "float" ? "number" : "text"}
+                                  step={parameter.type === "float" ? "0.01" : parameter.type === "int" ? "1" : undefined}
+                                  value={customParams[parameter.name] ?? parameter.default ?? ""}
+                                  onChange={(event) => {
+                                    const value = parameter.type === "int" ? parseInt(event.target.value) : parameter.type === "float" ? parseFloat(event.target.value) : event.target.value;
+                                    setCustomParams((previous) => ({ ...previous, [parameter.name]: value }));
+                                  }}
+                                  className="w-[38%] min-w-0 shrink-0 rounded border border-gray-300 bg-white px-2 font-mono focus:border-[#6519AC] focus:ring-1 focus:ring-[#6519AC]"
+                                  style={{ height: "clamp(1.5rem, 34cqh, 2.25rem)", fontSize: "clamp(0.75rem, 14cqh, 1rem)" }}
+                                />
+                              )}
+                            </div>
+                          ))}
+                          {customError && <div className="shrink-0 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-xs text-red-700">{customError}</div>}
                         </div>
-                      </div>
-                      <div className="p-2">
-                        <p className="text-xs font-semibold text-gray-500 mb-1">METRICS</p>
-                        {customResult ? (
-                          <MetricDisplay metrics={customResult.metrics} taskType={optResult.task} />
-                        ) : (
-                          <p className="text-xs text-gray-400">Run to see metrics</p>
-                        )}
-                      </div>
+                      )}
+                    </div>
+                    <div className="flex min-h-0 flex-col overflow-hidden" style={{ containerType: "size" }}>
+                      <p className="mb-1 shrink-0 font-semibold uppercase leading-tight tracking-wide text-gray-600" style={{ fontSize: "clamp(0.625rem, 18cqh, 0.875rem)" }}>EVALUATION METRICS</p>
+                      <div className="min-h-0 flex-1">{customResult ? <MetricDisplay metrics={customResult.metrics} taskType={optResult.task} /> : <p className="text-xs text-gray-400">Run to compare metrics</p>}</div>
                     </div>
                   </div>
-                </div>
+                </section>
               </div>
             )}
           </div>

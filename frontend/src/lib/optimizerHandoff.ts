@@ -21,3 +21,8 @@ export function setOptimizerHandoff(data: OptimizerHandoff) {
 export function getOptimizerHandoff(): OptimizerHandoff | null {
   return pending;
 }
+
+export function requestOptimizerStage(url: string) {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("pnpxai:open-optimizer", { detail: { url } }));
+}

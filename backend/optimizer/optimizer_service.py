@@ -13,7 +13,6 @@ from typing import Any, Optional
 from PIL import Image
 
 from backend.tasks import get_task_handler
-from backend.core.text_metrics import TextTokenMetrics
 from backend.core.pnpxai_adapter import normalize_attribution, extract_metric_value
 
 HISTORY_DIR = os.path.join("backend", "optimizer", "history")
@@ -30,13 +29,16 @@ _STATE_MUTATING_EXPLAINERS = {"LRPUniformEpsilon", "LRPEpsilonPlus", "LRPEpsilon
 def _explainer_model_for(explainer_name: str, model):
     if explainer_name not in _STATE_MUTATING_EXPLAINERS:
         return model
+    from backend.core.device import model_device
+
+    device = model_device(model)
     try:
         buf = io.BytesIO()
         torch.save(model, buf)
         buf.seek(0)
-        return torch.load(buf, map_location="cpu", weights_only=False)
+        return torch.load(buf, map_location=device, weights_only=False)
     except Exception:
-        return copy.deepcopy(model)
+        return copy.deepcopy(model).to(device)
 
 
 def get_explainer_params(explainer_name: str) -> list[dict]:
@@ -106,9 +108,17 @@ def _load_input_data(record_id: str, task: str) -> Any:
 def _run_explainer_with_params(task, model_name, explainer_name, input_data, custom_params=None):
     from backend.core.pipeline import _get_pnpxai_explainer, _get_pnpxai_metric, _run_text_inference, _run_image_inference
 
+    custom_params = dict(custom_params or {})
+    pooling_method = custom_params.pop("postprocessor.pooling_fn.method", None)
+    normalization_method = custom_params.pop("postprocessor.normalization_fn.method", None)
+
     handler = get_task_handler(task)
     model = handler.load_model(model_name)
     text_metrics = None
+    text_layout = None
+    text_directionality = None
+    text_word_values = None
+    text_normalized = None
 
     if task == "image":
         input_processed = handler.preprocess_input(input_data)
@@ -117,11 +127,14 @@ def _run_explainer_with_params(task, model_name, explainer_name, input_data, cus
         tokens = None
     elif task == "text":
         from backend.core.pipeline import _TextInputIdsWrapper
+        from backend.core.text_words import WordTextMetrics
         text = input_data if isinstance(input_data, str) else str(input_data)
-        target_class, predictions, input_tensor, input_ids, tokens, wrapper = _run_text_inference(handler, model, text, model_name)
-        text_metrics = TextTokenMetrics(input_ids, handler.get_tokenizer(model_name))
+        target_class, predictions, input_tensor, input_ids, tokens, text_layout, wrapper = _run_text_inference(handler, model, text, model_name)
+        tokenizer = handler.get_tokenizer(model_name)
+        text_metrics = WordTextMetrics(input_ids, tokenizer, text_layout, text=text, prediction_model=model)
         if explainer_name in _GRADIENT_FREE_EXPLAINERS:
-            explainer_model = _TextInputIdsWrapper(model)
+            special_mask = torch.tensor(text_layout.fixed_mask, dtype=torch.bool, device=input_ids.device).view(1, -1)
+            explainer_model = _TextInputIdsWrapper(model, input_ids, special_mask, tokenizer.pad_token_id)
             input_tensor = input_ids.clone()
         else:
             explainer_model = _explainer_model_for(explainer_name, wrapper).to(input_tensor.device)
@@ -153,8 +166,8 @@ def _run_explainer_with_params(task, model_name, explainer_name, input_data, cus
     ExplainerClass = _get_pnpxai_explainer(explainer_name)
     try:
         if task == "text" and explainer_name in _GRADIENT_FREE_EXPLAINERS:
-            from pnpxai.explainers.utils.feature_masks import NoMask1d
-            extra = {"feature_mask_fn": NoMask1d()}
+            from backend.core.text_words import WordFeatureMask
+            extra = {"feature_mask_fn": WordFeatureMask(text_layout)}
             if custom_params:
                 sig = inspect.signature(ExplainerClass.__init__)
                 # Exclude feature_mask_fn so NoMask1d() is never overridden by a string value
@@ -187,7 +200,21 @@ def _run_explainer_with_params(task, model_name, explainer_name, input_data, cus
     torch.manual_seed(42)
     np.random.seed(42)
     try:
-        attr_raw = explainer.attribute(inp, target_tensor)
+        if task == "text" and explainer_name in {"Gradient", "GradientXInput", "IntegratedGradients", "SmoothGrad", "VarGrad"}:
+            from backend.core.text_words import compute_embedding_attribution
+            attr_raw = compute_embedding_attribution(explainer_name, explainer_model, inp, target_tensor, text_layout, explainer)
+        elif task == "text" and explainer_name in {"TextFeatureAblation", "TextOcclusion"}:
+            from backend.core.text_words import compute_word_perturbation_attribution
+            tokenizer = handler.get_tokenizer(model_name)
+            mask_id = tokenizer.mask_token_id or tokenizer.unk_token_id or tokenizer.pad_token_id
+            baseline = explainer_model.embedding_layer(torch.tensor([[mask_id]], device=inp.device)).detach()
+            attr_raw = compute_word_perturbation_attribution(
+                inp, target_tensor, explainer_model, baseline, text_layout, explainer_name,
+                window_words=int(getattr(explainer, "window_words", 3)),
+                baseline_mode=getattr(explainer, "baseline_mode", "mask"),
+            )
+        else:
+            attr_raw = explainer.attribute(inp, target_tensor)
     except (TypeError, ValueError, NotImplementedError, RuntimeError) as e:
         available = get_explainer_params(explainer_name)
         param_hints = ", ".join(f"{p['name']} ({p['type']}, default: {p['default']})" for p in available)
@@ -195,20 +222,88 @@ def _run_explainer_with_params(task, model_name, explainer_name, input_data, cus
             f"Invalid parameter value for {explainer_name}: {e}. "
             f"Please enter valid values. Available parameters: {param_hints or 'none'}."
         )
-    attribution = normalize_attribution(attr_raw, task=task)
+    xai_metrics = None
+    if task == "text":
+        from backend.core.text_words import (
+            aggregate_words, compute_embedding_attribution, compute_word_perturbation_attribution,
+            normalize_word_attribution, pool_embedding_attribution,
+        )
+        token_scores, text_directionality = pool_embedding_attribution(attr_raw, explainer_name)
+        text_word_values = aggregate_words(token_scores, text_layout, text_directionality, method=explainer_name)
+        text_normalized = normalize_word_attribution(text_word_values, text_directionality)
+        attribution = text_normalized
 
-    metrics = _eval_all_metrics(explainer_model, explainer, inp, target_tensor, attr_raw, text_metrics=text_metrics)
+        def explain_variant(variant_ids, variant_layout):
+            if explainer_name in _GRADIENT_FREE_EXPLAINERS:
+                variant_raw = explainer.attribute(variant_ids, target_tensor)
+            else:
+                variant_embeds = explainer_model.embedding_layer(variant_ids).detach().requires_grad_(True)
+                if explainer_name in {"Gradient", "GradientXInput", "IntegratedGradients", "SmoothGrad", "VarGrad"}:
+                    variant_raw = compute_embedding_attribution(explainer_name, explainer_model, variant_embeds, target_tensor, variant_layout, explainer)
+                elif explainer_name in {"TextFeatureAblation", "TextOcclusion"}:
+                    tokenizer = handler.get_tokenizer(model_name)
+                    mask_id = tokenizer.mask_token_id or tokenizer.unk_token_id or tokenizer.pad_token_id
+                    baseline = explainer_model.embedding_layer(torch.tensor([[mask_id]], device=variant_ids.device)).detach()
+                    variant_raw = compute_word_perturbation_attribution(variant_embeds, target_tensor, explainer_model, baseline, variant_layout, explainer_name)
+                else:
+                    variant_raw = explainer.attribute(variant_embeds, target_tensor)
+            variant_tokens, variant_direction = pool_embedding_attribution(variant_raw, explainer_name)
+            if variant_direction != text_directionality:
+                return np.zeros(len(variant_layout.words), dtype=np.float64)
+            return aggregate_words(variant_tokens, variant_layout, variant_direction, method=explainer_name)
+
+        xai_metrics = {
+            "robustness": text_metrics.robustness(text_word_values, target_class, explain_variant),
+            "faithfulness": text_metrics.faithfulness(text_word_values, target_class, text_directionality),
+            "compactness": text_metrics.compactness(text_word_values),
+            "correctness": text_metrics.correctness(text_word_values, target_class, text_directionality),
+        }
+        xai_metrics = {k: v or {"raw": None, "score": None} for k, v in xai_metrics.items()}
+        metrics = {
+            "sensitivity": (xai_metrics["robustness"] or {}).get("score"),
+            "abpc": (xai_metrics["faithfulness"] or {}).get("score"),
+            "complexity": (xai_metrics["compactness"] or {}).get("score"),
+            "mu_fidelity": (xai_metrics["correctness"] or {}).get("score"),
+        }
+    else:
+        metric_attr = attr_raw
+        if task != "text" and (pooling_method is not None or normalization_method is not None):
+            from pnpxai.core.modality.modality import ImageModality
+            from pnpxai.explainers.utils.postprocess import PostProcessor
+
+            modality = ImageModality()
+            pool_name = pooling_method or modality.pooling_fn_selector.choices[0]
+            norm_name = normalization_method or modality.normalization_fn_selector.choices[0]
+            if pool_name not in modality.pooling_fn_selector.choices:
+                raise ValueError(f"Unknown postprocessor pooling method: {pool_name}")
+            if norm_name not in modality.normalization_fn_selector.choices:
+                raise ValueError(f"Unknown postprocessor normalization method: {norm_name}")
+            postprocessor = PostProcessor.from_name(pool_name, norm_name, channel_dim=modality.channel_dim)
+            metric_attr = postprocessor(attr_raw).detach()
+
+        if task == "image" and metric_attr is not attr_raw and metric_attr.dim() == 3:
+            attribution = normalize_attribution(metric_attr.unsqueeze(1), task=task)
+        else:
+            attribution = normalize_attribution(metric_attr, task=task)
+        metrics = _eval_all_metrics(explainer_model, explainer, inp, target_tensor, metric_attr)
 
     viz_id = f"opt_{int(time.time() * 1000)}"
     viz_dir = os.path.join(VISUALIZATION_DIR, viz_id)
     os.makedirs(viz_dir, exist_ok=True)
     viz_path = os.path.join(viz_dir, f"{explainer_name}.png")
-    viz_input = tokens if tokens else input_data
-    handler.render_result(attribution, viz_input, viz_path)
+    viz_input = text_layout.words if task == "text" else (tokens if tokens else input_data)
+    if task == "text":
+        handler.render_result(attribution, viz_input, viz_path, directionality=text_directionality)
+    else:
+        handler.render_result(attribution, viz_input, viz_path)
 
     return {
         "predictions": predictions if isinstance(predictions, list) else [],
         "metrics": metrics,
+        **({"xai_metrics": xai_metrics,
+            "word_attributions": [{"token": w, "score": float(v)} for w, v in zip(text_layout.words, text_word_values)],
+            "normalized_word_attributions": [{"token": w, "score": float(v)} for w, v in zip(text_layout.words, text_normalized)],
+            "attribution_directionality": text_directionality} if task == "text" else {}),
         "visualization_url": f"/api/jobs/{viz_id}/visualizations/{explainer_name}.png",
         "attribution_summary": {
             "mean": float(attribution.mean()),
@@ -233,7 +328,7 @@ def _explainer_trial_params(trial_params: dict, default_params: dict) -> dict:
     return out
 
 
-def _eval_all_metrics(model, explainer, inputs, targets, attr_raw, *, text_metrics: TextTokenMetrics | None = None) -> dict:
+def _eval_all_metrics(model, explainer, inputs, targets, attr_raw, *, text_metrics=None) -> dict:
     from backend.core.pipeline import _get_pnpxai_metric
     metrics = {}
     for key, cls_name in [("mu_fidelity", "MuFidelity"), ("abpc", "AbPC"),
@@ -383,106 +478,68 @@ def _run_image_optimization(model_name, explainer_name, metric_name, input_data,
 
 def _run_text_optimization(model_name, explainer_name, metric_name, input_data, n_trials):
     import torch
-    import optuna
-    from pnpxai.core.experiment.experiment import Objective, load_sampler
-    from pnpxai.core.modality.modality import TextModality
-    from backend.core.pipeline import _run_text_inference, _get_pnpxai_explainer, _get_pnpxai_metric
-
-    optuna.logging.set_verbosity(optuna.logging.WARNING)
-
-    # Gradient-free methods (Lime, KernelShap) don't benefit from embedding-level optimization
-    if explainer_name in _GRADIENT_FREE_EXPLAINERS:
-        res = _run_explainer_with_params("text", model_name, explainer_name, input_data)
-        if res is None:
-            return {"error": "Failed to run explainer"}
-        available_params = [p for p in get_explainer_params(explainer_name) if p["name"] != "feature_mask_fn"]
-        default_params = {p["name"]: p["default"] for p in available_params}
-        record_id = str(uuid.uuid4())[:8]
-        _save_input_data(record_id, "text", input_data)
-        return _build_output(
-            record_id, "text", model_name, explainer_name, metric_name,
-            available_params, default_params, default_params,
-            res["metrics"], res["metrics"],
-            res["predictions"], res["visualization_url"],
-            np.zeros(1), None,
-        )
+    from backend.core.pipeline import _run_text_inference, _get_pnpxai_explainer, _TextInputIdsWrapper
+    from backend.core.text_words import WordTextMetrics
 
     handler = get_task_handler("text")
     model = handler.load_model(model_name)
     text = input_data if isinstance(input_data, str) else str(input_data)
-    target_class, predictions, input_embeds, input_ids, tokens, wrapper_model = \
+    target_class, predictions, input_embeds, input_ids, _tokens, layout, embedding_wrapper = \
         _run_text_inference(handler, model, text, model_name)
-    target_tensor = torch.tensor([target_class], device=input_embeds.device)
-    text_metrics = TextTokenMetrics(input_ids, handler.get_tokenizer(model_name))
-
-    text_modality = TextModality()
+    tokenizer = handler.get_tokenizer(model_name)
+    metrics = WordTextMetrics(input_ids, tokenizer, layout, text=text, prediction_model=model)
     ExplainerClass = _get_pnpxai_explainer(explainer_name)
-    explainer_model = _explainer_model_for(explainer_name, wrapper_model).to(input_embeds.device)
-    default_explainer = ExplainerClass(explainer_model)
+    if explainer_name in _GRADIENT_FREE_EXPLAINERS:
+        special = torch.tensor(layout.fixed_mask, dtype=torch.bool, device=input_ids.device).view(1, -1)
+        xai_model = _TextInputIdsWrapper(model, input_ids, special, tokenizer.pad_token_id)
+        xai_inputs = input_ids
+    else:
+        xai_model = _explainer_model_for(explainer_name, embedding_wrapper).to(input_embeds.device)
+        xai_inputs = input_embeds
+    if explainer_name in {"TextFeatureAblation", "TextOcclusion"}:
+        mask_id = tokenizer.mask_token_id or tokenizer.unk_token_id or tokenizer.pad_token_id
+        baseline = xai_model.embedding_layer(torch.tensor([[mask_id]], device=input_embeds.device)).detach()
+        explainer = ExplainerClass(xai_model, baseline=baseline)
+    elif explainer_name in _GRADIENT_FREE_EXPLAINERS:
+        from backend.core.text_words import WordFeatureMask
+        explainer = ExplainerClass(xai_model, feature_mask_fn=WordFeatureMask(layout))
+    else:
+        explainer = ExplainerClass(xai_model)
 
-    postprocessors = text_modality.get_default_postprocessors()
-    default_postprocessor = postprocessors[0]
-
-    metric_cls_name = metric_name if metric_name in _METRIC_ORDER else "AbPC"
-    metric = _get_pnpxai_metric(metric_cls_name, wrapper_model, default_explainer)
-
-    # Default attribution + metrics
-    inp_def = input_embeds.clone().detach().requires_grad_(True)
-    default_attr = default_explainer.attribute(inp_def, target_tensor)
-    default_metrics = _eval_all_metrics(explainer_model, default_explainer, inp_def, target_tensor, default_attr, text_metrics=text_metrics)
-
-    available_params = get_explainer_params(explainer_name)
-    default_params = {p["name"]: p["default"] for p in available_params}
-
-    # Try Optuna optimization; fall back to default params if metric fails (e.g. pixel_flipping shape mismatch)
-    opt_explainer = default_explainer
+    default_params = {p["name"]: p["default"] for p in get_explainer_params(explainer_name)}
     optimized_params = dict(default_params)
     best_value = None
-    try:
-        inp_opt = input_embeds.clone().detach().requires_grad_(True)
-        objective = Objective(
-            explainer=default_explainer,
-            postprocessor=default_postprocessor,
-            metric=metric,
-            modality=text_modality,
-            inputs=inp_opt,
-            targets=target_tensor,
-        )
-        study = optuna.create_study(sampler=load_sampler("tpe", seed=42), direction="maximize")
-        study.optimize(objective, n_trials=n_trials, n_jobs=1)
-        if study.best_trial is not None:
-            opt_explainer = study.best_trial.user_attrs["explainer"]
-            trial_params = study.best_trial.params
-            opt_params = _explainer_trial_params(trial_params, default_params)
-            optimized_params = {**default_params, **opt_params}
-            best_value = study.best_value
-    except Exception:
-        pass  # use default explainer/params as fallback
+    if n_trials > 0:
+        try:
+            from backend.core.hpo import tune_explainer
+            _, _, trial_params, best_value = tune_explainer(
+                explainer, xai_model, xai_inputs, torch.tensor([target_class], device=xai_inputs.device),
+                n_trials=n_trials, task="text", mask_token_id=tokenizer.mask_token_id,
+                text_layout=layout, text_metrics=metrics,
+            )
+            optimized_params.update(_explainer_trial_params(trial_params, default_params))
+        except Exception:
+            pass
 
-    # Optimized attribution + metrics
-    inp_result = input_embeds.clone().detach().requires_grad_(True)
-    torch.manual_seed(42)
-    np.random.seed(42)
-    opt_attr = opt_explainer.attribute(inp_result, target_tensor)
-    optimized_metrics = _eval_all_metrics(explainer_model, opt_explainer, inp_result, target_tensor, opt_attr, text_metrics=text_metrics)
-    opt_attribution = normalize_attribution(opt_attr, task="text")
-
-    # Render
-    viz_id = f"opt_{int(time.time() * 1000)}"
-    viz_dir = os.path.join(VISUALIZATION_DIR, viz_id)
-    os.makedirs(viz_dir, exist_ok=True)
-    handler.render_result(opt_attribution, tokens, os.path.join(viz_dir, f"{explainer_name}.png"))
-
+    default_result = _run_explainer_with_params("text", model_name, explainer_name, input_data, default_params)
+    optimized_result = _run_explainer_with_params("text", model_name, explainer_name, input_data, optimized_params)
     record_id = str(uuid.uuid4())[:8]
     _save_input_data(record_id, "text", input_data)
-
-    return _build_output(
-        record_id, "text", model_name, explainer_name, metric_name,
-        available_params, default_params, optimized_params,
-        default_metrics, optimized_metrics,
-        predictions, f"/api/jobs/{viz_id}/visualizations/{explainer_name}.png",
-        opt_attribution, best_value,
-    )
+    return {
+        "record_id": record_id, "task": "text", "model_name": model_name,
+        "explainer_name": explainer_name, "metric_name": metric_name,
+        "default_params": default_params, "optimized_params": optimized_params,
+        "default_metrics": default_result["metrics"], "optimized_metrics": optimized_result["metrics"],
+        "available_params": get_explainer_params(explainer_name), "predictions": predictions,
+        "visualization_url": optimized_result["visualization_url"],
+        "attribution_summary": optimized_result["attribution_summary"],
+        "xai_metrics": optimized_result.get("xai_metrics"),
+        "word_attributions": optimized_result.get("word_attributions"),
+        "normalized_word_attributions": optimized_result.get("normalized_word_attributions"),
+        "attribution_directionality": optimized_result.get("attribution_directionality"),
+        "timestamp": time.time(),
+        **({"best_trial_value": float(best_value)} if best_value is not None else {}),
+    }
 
 
 def _run_timeseries_optimization(model_name, explainer_name, metric_name, input_data, n_trials):

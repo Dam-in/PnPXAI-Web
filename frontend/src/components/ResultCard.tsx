@@ -7,9 +7,10 @@ import { isMetricMissing, metricsForTask } from "@/lib/metrics";
 import RetryImage from "./RetryImage";
 import ForecastWaveRanks from "./ForecastWaveRanks";
 import ECGXaiMetrics from "./ECGXaiMetrics";
-import { ECGAttributionCard } from "./HeartRateOutput";
-import MetricHint from "./MetricHint";
+import { ECGAttributionCard, ECGAttributionInfo } from "./HeartRateOutput";
 import AttributionMethodInfo from "./AttributionMethodInfo";
+import MetricHint from "./MetricHint";
+import { requestOptimizerStage } from "@/lib/optimizerHandoff";
 
 export type ResultCardLayout = (parts: { visualization: ReactNode; heading: ReactNode; optimize: ReactNode; metrics: ReactNode }) => ReactNode;
 
@@ -72,6 +73,7 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
   // Every metric the backend computes for this task gets its own row. A metric the
   // backend could not produce for this explainer counts as 0 and is flagged as such.
   const compactMetrics = task === "image" || task === "text";
+  const textFallbackAttributions = result.normalized_word_attributions ?? result.token_attributions;
   const metrics = metricsForTask(task).map((def) => ({
     key: def.key,
     label: def.label,
@@ -142,7 +144,7 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
       {isCompleted && result.forecast_wave_intervals && (
         <ForecastWaveRanks intervals={result.forecast_wave_intervals} unsigned={result.explainer_name === "VarGrad"} forecast={forecast} />
       )}
-      {isCompleted && !result.forecast_wave_intervals && result.visualization_url && (
+      {isCompleted && !(heartRate && result.wave_attribution) && !result.forecast_wave_intervals && result.visualization_url && (
         <>
           <RetryImage
             src={result.visualization_url}
@@ -176,15 +178,15 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
           </div>
         </>
       )}
-      {isCompleted && task === "text" && !result.visualization_url && result.token_attributions && (
+      {isCompleted && task === "text" && !result.visualization_url && textFallbackAttributions && (
         <div className="absolute bottom-0 left-0 right-0 bg-white/90 p-2 max-h-[50%] overflow-y-auto">
           <div className="flex flex-wrap gap-0.5">
-            {result.token_attributions.map((ta, i) => (
+            {textFallbackAttributions.map((ta, i) => (
               <span
                 key={i}
                 className="px-0.5 py-px rounded text-[0.625rem]"
                 style={{
-                  backgroundColor: `rgba(${ta.score < 0 ? "37, 99, 235" : "239, 68, 68"}, ${Math.min(Math.abs(ta.score), 1) * 0.7})`,
+                  backgroundColor: `rgba(${result.attribution_directionality === "unsigned" ? "154, 91, 43" : ta.score < 0 ? "37, 99, 235" : "239, 68, 68"}, ${Math.min(Math.abs(ta.score), 1) * 0.7})`,
                   color: Math.abs(ta.score) > 0.5 ? "white" : "inherit",
                 }}
                 title={`${ta.token}: ${ta.score.toFixed(3)}`}
@@ -261,17 +263,19 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
   const heading = (
     <div className="flex min-w-0 flex-1 items-center gap-1.5">
       <h4 className={`min-w-0 truncate font-semibold text-gray-800 ${renderLayout ? "text-lg" : "text-base"}`} title={result.display_name}>{result.display_name}</h4>
+      {heartRate && result.wave_attribution && <ECGAttributionInfo method={result.explainer_name} predicted={heartRate.predicted} />}
       {(task === "image" || task === "text") && <AttributionMethodInfo task={task} method={result.explainer_name} />}
     </div>
   );
 
-  const optimize = isCompleted && modelName && dataUrl && !heartRate && !result.forecast_wave_intervals ? (
+  const optimize = isCompleted && modelName && dataUrl && (!heartRate || task === "timeseries") && !result.forecast_wave_intervals ? (
     <Link
       href={(() => {
         const p = new URLSearchParams({
           task, model: modelName,
           explainer: result.explainer_name,
           data_url: dataUrl,
+          ...(result.hpo_params ? { current_params: JSON.stringify(result.hpo_params) } : {}),
           ...(result.visualization_url ? { viz_url: result.visualization_url } : {}),
           ...(result.mu_fidelity != null ? { mu_fidelity: String(result.mu_fidelity) } : {}),
           ...(result.abpc != null ? { abpc: String(result.abpc) } : {}),
@@ -280,13 +284,14 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
         });
         return `/optimizer?${p.toString()}`;
       })()}
+      onClick={(event) => {
+        event.preventDefault();
+        requestOptimizerStage(event.currentTarget.href);
+      }}
       title="Open in Optimizer"
       prefetch={false}
-      className="flex-shrink-0 flex items-center gap-0.5 text-xs font-semibold text-white bg-blue-400 hover:bg-blue-300 active:translate-y-0.5 active:shadow-none rounded px-2 py-1 transition-all shadow-[0_3px_0_#3b82f6]"
+      className="flex-shrink-0 flex items-center text-xs font-semibold text-blue-700 bg-white hover:bg-blue-50 border border-blue-200 rounded px-2 py-1 transition-all shadow-[0_3px_0_#cbd5e1] active:translate-y-[2px] active:shadow-[0_1px_0_#cbd5e1]"
     >
-      <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
-      </svg>
       Optimize
     </Link>
   ) : null;
@@ -316,12 +321,12 @@ export default function ResultCard({ result, task, activeMetrics, metricWeights 
               key={m.key}
               className={`flex min-w-0 flex-col justify-center rounded-md border px-1.5 ${renderLayout ? "min-h-0 overflow-hidden [container-type:size]" : "py-1"} ${isRanked ? "border-slate-200 bg-slate-50" : "border-gray-100 bg-white"}`}
             >
-              <div className={`flex min-w-0 items-center gap-1 font-medium leading-tight ${renderLayout ? (task === "text" ? "text-[clamp(0.75rem,min(36cqh,12cqw),1rem)]" : "text-[clamp(0.75rem,min(32cqh,11cqw),0.9375rem)]") : "text-[0.625rem]"} ${isRanked ? "text-slate-600" : "text-gray-500"}`}>
+              <div className={`flex min-w-0 items-center gap-1 font-medium leading-tight ${renderLayout && task === "text" ? "relative top-0.5" : ""} ${renderLayout ? (task === "text" ? "text-[clamp(0.6875rem,min(34cqh,11cqw),0.9375rem)]" : "text-[clamp(0.75rem,min(32cqh,11cqw),0.9375rem)]") : "text-[0.625rem]"} ${isRanked ? "text-slate-600" : "text-gray-500"}`}>
                 <span className="truncate">{m.label}</span>
                 <MetricHint task={task} metricKey={m.key} extra={m.missing ? "이 explainer에서는 값을 계산하지 못해 순위 계산에 0으로 반영됩니다." : undefined} />
               </div>
               <div className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-1">
-                <span className={`font-semibold leading-tight ${renderLayout ? (task === "text" ? "text-[clamp(0.9375rem,min(46cqh,17cqw),1.375rem)]" : "text-[clamp(0.9375rem,min(40cqh,16cqw),1.25rem)]") : "text-xs"} ${m.missing || !isRanked ? "text-gray-500" : "text-slate-900"}`}>
+                <span className={`font-semibold leading-tight ${renderLayout ? (task === "text" ? "text-[clamp(0.875rem,min(43cqh,16cqw),1.3125rem)]" : "text-[clamp(0.9375rem,min(40cqh,16cqw),1.25rem)]") : "text-xs"} ${m.missing || !isRanked ? "text-gray-500" : "text-slate-900"}`}>
                   {m.missing ? "n/a" : m.value.toFixed(3)}
                 </span>
                 {pct !== null && <span className={`leading-tight text-slate-500 ${renderLayout ? "text-[clamp(0.6875rem,min(25cqh,9cqw),0.8125rem)]" : "text-[0.625rem]"}`} title={`Ranking weight ${pct}%`}>{pct}%</span>}
