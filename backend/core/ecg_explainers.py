@@ -99,12 +99,12 @@ def _cam_attribution(model, signal, guided_model=None):
     return values.expand_as(signal) / signal.shape[1]
 
 
-def _surrogate_attribution(method, model, signal, reference, check_cancelled):
+def _surrogate_attribution(method, model, signal, reference, check_cancelled, *,
+                          target=None, n_samples=192, group_size=25):
     from captum.attr import KernelShap, Lime
     from captum._utils.models.linear_model import SkLearnRidge
 
-    # Each feature is a disjoint 250 ms interval, masked across all leads.
-    group_size = 25
+    # Each feature is a disjoint time interval, masked across all leads.
     groups = torch.arange(signal.shape[-1], device=signal.device).div(group_size, rounding_mode="floor")
     feature_mask = groups.reshape(1, 1, -1).expand_as(signal)
     count = int(groups[-1]) + 1
@@ -112,7 +112,10 @@ def _surrogate_attribution(method, model, signal, reference, check_cancelled):
 
     def forward(inputs):
         check_cancelled()
-        return class_margin(model, inputs)
+        logits = model(inputs)
+        if target is None:
+            return logits[:, 1] - logits[:, 0]
+        return logits[:, target] - logits[:, 1 - target]
 
     if method == "Lime":
         def perturb(inputs, **kwargs):
@@ -138,7 +141,7 @@ def _surrogate_attribution(method, model, signal, reference, check_cancelled):
     with torch.no_grad():
         values = explainer.attribute(
             signal, baselines=reference, feature_mask=feature_mask,
-            n_samples=192, perturbations_per_eval=32,
+            n_samples=n_samples, perturbations_per_eval=min(32, n_samples),
         )
     # Captum repeats each coefficient on all features in its group. Distribute
     # it instead so summing point attributions recovers the group coefficient.

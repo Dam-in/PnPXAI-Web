@@ -55,7 +55,8 @@ def complete_partition(segments):
     return regions
 
 
-def point_attribution(method, model, signal, reference, target, *, noise_seed=None):
+def point_attribution(method, model, signal, reference, target, *, noise_seed=None,
+                      ig_steps=64, noise_samples=24, noise_fraction=0.1):
     from captum.attr import InputXGradient, IntegratedGradients, NoiseTunnel, Saliency
 
     def forward(inputs):
@@ -67,22 +68,21 @@ def point_attribution(method, model, signal, reference, target, *, noise_seed=No
         values = InputXGradient(forward).attribute(signal)
     elif method == "IntegratedGradients":
         values = IntegratedGradients(forward).attribute(
-            signal, baselines=reference, n_steps=64, internal_batch_size=8,
+            signal, baselines=reference, n_steps=ig_steps, internal_batch_size=8,
         )
     elif method in ("SmoothGrad", "VarGrad"):
-        sigma = 0.1 * float(signal.std(unbiased=False))
+        sigma = noise_fraction * float(signal.std(unbiased=False))
         if noise_seed is None:
             values = NoiseTunnel(Saliency(forward)).attribute(
-                signal, nt_type=method.lower(), nt_samples=24,
-                nt_samples_batch_size=8, stdevs=sigma, abs=False,
+                signal, nt_type=method.lower(), nt_samples=noise_samples,
+                nt_samples_batch_size=min(8, noise_samples), stdevs=sigma, abs=False,
             )
         else:
             generator = torch.Generator(device=signal.device).manual_seed(noise_seed)
-            noise = torch.randn((24, *signal.shape[1:]), dtype=signal.dtype, device=signal.device, generator=generator)
+            noise = torch.randn((noise_samples, *signal.shape[1:]), dtype=signal.dtype, device=signal.device, generator=generator)
             saliency = Saliency(forward)
-            gradients = torch.cat([
-                saliency.attribute(batch, abs=False) for batch in (signal + noise * sigma).split(8)
-            ])
+            gradients = torch.cat([saliency.attribute(batch, abs=False)
+                                   for batch in (signal + noise * sigma).split(8)])
             values = gradients.mean(dim=0) if method == "SmoothGrad" else gradients.var(dim=0, unbiased=False)
     else:
         raise ValueError("Unsupported heart-rate explainer.")

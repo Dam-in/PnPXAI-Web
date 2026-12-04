@@ -9,6 +9,10 @@ from backend.core import uploaded_models
 from backend.core.model_paths import local_file
 from backend.models.moment_ecg import MomentECGWrapper
 from backend.models.ecg_diagnosis import DIAGNOSIS_MODELS, UNIVARIATE_MODEL_NAME, ECGDiagnosis
+from backend.models.moment_ecg_diagnosis import (
+    MODEL_NAME as MOMENT_ECG_CLASSIFIER, SAMPLES as MOMENT_ECG_SAMPLES,
+    MomentECGDiagnosis,
+)
 from backend.renderers.timeseries_renderer import render_timeseries_attribution
 from backend.tasks.base import TaskHandler
 
@@ -369,6 +373,8 @@ class TimeSeriesTaskHandler(TaskHandler):
 
     def get_model_datasets(self, model_name: str) -> Optional[list[str]]:
         """Sample files this model has checkpoints for, or None if it isn't tied to any."""
+        if model_name == MOMENT_ECG_CLASSIFIER:
+            return list(MOMENT_ECG_SAMPLES)
         if model_name in DIAGNOSIS_MODELS:
             return list(DIAGNOSIS_MODELS[model_name][2])
         checkpoints = _TS_MODELS.get(model_name, {}).get("checkpoints")
@@ -376,10 +382,10 @@ class TimeSeriesTaskHandler(TaskHandler):
 
     def get_models(self) -> list[dict]:
         return [{
-            "name": UNIVARIATE_MODEL_NAME,
-            "display_name": "PTB-XL · Normal / Abnormal",
-            "architecture": "",
-            "description": "Classifies a 10-second Lead II ECG as normal or abnormal.",
+            "name": MOMENT_ECG_CLASSIFIER,
+            "display_name": "MOMENT · ECG Normal / Abnormal",
+            "architecture": "MOMENT-1-small",
+            "description": "MOMENT-1-small fine-tuned on PTB-XL Lead II for binary ECG diagnosis.",
             "task": "timeseries",
         }] + [
             {"name": name, "display_name": info["display_name"],
@@ -393,6 +399,12 @@ class TimeSeriesTaskHandler(TaskHandler):
     _UNSUPPORTED = {"GradCam", "GuidedGradCam", "RAP", "Lime", "KernelShap"}
 
     def get_explainers(self, model_name: str) -> list[dict]:
+        if model_name == MOMENT_ECG_CLASSIFIER:
+            from backend.core.explainer_catalog import _entry
+            return [_entry(name) for name in (
+                "Gradient", "GradientXInput", "SmoothGrad", "VarGrad", "IntegratedGradients",
+                "Lime", "KernelShap", "LRPUniformEpsilon",
+            )]
         if model_name in DIAGNOSIS_MODELS:
             from backend.core.ecg_explainers import METHODS
             return [{"name": name, "display_name": label} for name, label in METHODS.items()]
@@ -411,6 +423,19 @@ class TimeSeriesTaskHandler(TaskHandler):
 
     def load_model(self, model_name: str, num_input_channels: int = 1,
                    dataset: Optional[str] = None) -> torch.nn.Module:
+        if model_name == MOMENT_ECG_CLASSIFIER:
+            if dataset is not None and dataset not in MOMENT_ECG_SAMPLES:
+                raise ValueError("Choose a built-in normal or abnormal Lead II ECG sample.")
+            path = local_file("timeseries", "moment_ptbxl_diagnosis_lead_ii.pt")
+            if not path.is_file():
+                raise RuntimeError(
+                    f"MOMENT ECG classifier checkpoint not found at {path}. "
+                    "Train it with backend.scripts.train_moment_ecg_diagnosis."
+                )
+            if str(path) not in _loaded_models:
+                _loaded_models[str(path)] = MomentECGDiagnosis.from_checkpoint(path)
+            from backend.core.device import to_device
+            return to_device(_loaded_models[str(path)])
         if model_name in DIAGNOSIS_MODELS:
             from backend.core.device import to_device
             path = local_file("timeseries", DIAGNOSIS_MODELS[model_name][0])

@@ -69,7 +69,8 @@ def _modality_for(task: str, inputs, mask_token_id: Optional[int]):
 
 def tune_explainer(explainer, model, inputs, targets,
                    metric_name: str = HPO_METRIC, n_trials: int = HPO_N_TRIALS,
-                   should_stop=None, task: str = "image", mask_token_id: Optional[int] = None):
+                   should_stop=None, task: str = "image", mask_token_id: Optional[int] = None,
+                   text_layout=None, text_metrics=None):
     """Run Optuna over the explainer's and postprocessor's tunable params.
 
     `should_stop()` is checked after every trial (e.g. job cancellation).
@@ -86,9 +87,55 @@ def tune_explainer(explainer, model, inputs, targets,
 
     modality = _modality_for(task, inputs, mask_token_id)
     postprocessor = modality.get_default_postprocessors()[0]
-    metric = _get_pnpxai_metric(metric_name, model, explainer)
     if task == "text":
+        if text_layout is not None and text_metrics is not None:
+            from pnpxai.evaluator.optimizer.objectives import suggest
+            from backend.core.text_words import (
+                WordFeatureMask, aggregate_words, compute_embedding_attribution,
+                compute_word_perturbation_attribution, pool_embedding_attribution,
+            )
+
+            method = explainer.__class__.__name__
+            target_class = int(targets.reshape(-1)[0].item())
+
+            def objective(trial):
+                if should_stop is not None and should_stop():
+                    raise InterruptedError("Optimization cancelled.")
+                tuned = suggest(trial, explainer, modality, key="explainer")
+                if method in {"Lime", "KernelShap"}:
+                    tuned = tuned.set_kwargs(feature_mask_fn=WordFeatureMask(text_layout))
+                if method in {"TextFeatureAblation", "TextOcclusion"}:
+                    baseline = getattr(tuned, "baseline", None)
+                    if baseline is None:
+                        raise ValueError("Word perturbation explainer has no embedding baseline.")
+                    raw = compute_word_perturbation_attribution(
+                        inputs, targets, model, baseline, text_layout, method,
+                        window_words=int(getattr(tuned, "window_tokens", getattr(tuned, "window_words", 3))),
+                        baseline_mode=getattr(tuned, "baseline_mode", "mask"),
+                    )
+                elif method in {"Gradient", "GradientXInput", "IntegratedGradients", "SmoothGrad", "VarGrad"}:
+                    raw = compute_embedding_attribution(method, model, inputs, targets, text_layout, tuned)
+                else:
+                    raw = tuned.attribute(inputs, targets)
+                token_scores, direction = pool_embedding_attribution(raw, method)
+                words = aggregate_words(token_scores, text_layout, direction, method=method)
+                score = text_metrics.faithfulness(words, target_class, direction)["score"]
+                if score is None:
+                    raise ValueError("Word-level faithfulness was undefined for this trial.")
+                trial.set_user_attr("explainer", tuned)
+                trial.set_user_attr("postprocessor", None)
+                return float(score)
+
+            study = optuna.create_study(sampler=load_sampler("tpe", seed=HPO_SEED), direction="maximize")
+            study.optimize(objective, n_trials=n_trials, n_jobs=1,
+                           callbacks=[lambda s, _: s.stop() if should_stop is not None and should_stop() else None],
+                           catch=(Exception,))
+            best = study.best_trial
+            return best.user_attrs["explainer"], None, {k: _jsonable(v) for k, v in best.params.items()}, float(best.value)
+        metric = _get_pnpxai_metric(metric_name, model, explainer)
         metric = _TokenBroadcastMetric(metric)
+    else:
+        metric = _get_pnpxai_metric(metric_name, model, explainer)
 
     objective = Objective(
         explainer=explainer,

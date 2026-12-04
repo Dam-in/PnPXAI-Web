@@ -68,13 +68,14 @@ async def explain(
                            "window's context is what's explained (a chart window click)."
     ),
     ts_target_step: Optional[int] = Query(None, ge=0, le=95, description="Zero-based MOMENT forecast point."),
-    use_hpo: bool = Query(False, description="Image/text only: tune each explainer's hyperparameters (HPO) before explaining"),
+    use_hpo: bool = Query(False, description="Tune each supported explainer before explaining; built-in MOMENT ECG samples always use HPO."),
     file: UploadFile = File(...),
 ):
     contents = await file.read()
     if len(contents) > MAX_FILE_SIZE:
         raise HTTPException(status_code=400, detail="File too large. Maximum size is 10MB.")
     from backend.models.ecg_diagnosis import DIAGNOSIS_MODELS
+    from backend.models.moment_ecg_diagnosis import MODEL_NAME as MOMENT_ECG_CLASSIFIER, SAMPLES as MOMENT_ECG_SAMPLES
 
     if task == "timeseries" and model_name in DIAGNOSIS_MODELS:
         if data_name not in DIAGNOSIS_MODELS[model_name][2]:
@@ -83,6 +84,13 @@ async def explain(
             contents = Path("sample_data/timeseries", data_name).read_bytes()
         except FileNotFoundError as error:
             raise HTTPException(status_code=404, detail="ECG diagnosis sample not found.") from error
+    if task == "timeseries" and model_name == MOMENT_ECG_CLASSIFIER:
+        if data_name not in MOMENT_ECG_SAMPLES:
+            raise HTTPException(status_code=400, detail="Choose a built-in normal or abnormal Lead II ECG sample.")
+        try:
+            contents = Path("sample_data/timeseries", data_name).read_bytes()
+        except FileNotFoundError as error:
+            raise HTTPException(status_code=404, detail="MOMENT ECG diagnosis sample not found.") from error
     if ts_target_step is not None and (task, model_name) != ("timeseries", "moment"):
         raise HTTPException(status_code=400, detail="Forecast point selection is available for MOMENT ECG forecasts.")
     if (task, model_name) == ("timeseries", "moment") and data_name is not None:
@@ -104,7 +112,9 @@ async def explain(
         # even if a browser still has an older copy from before the sample changed.
         with open(sample_path, "rb") as sample:
             contents = sample.read()
-    use_hpo = text_sample or (use_hpo and task in ("image", "text"))
+    use_hpo = text_sample or (use_hpo and task in ("image", "text")) or (
+        task == "timeseries" and model_name == MOMENT_ECG_CLASSIFIER and data_name in MOMENT_ECG_SAMPLES
+    )
 
     # Validate task
     try:
@@ -245,6 +255,10 @@ def _run_detect_rank(job_id: str, task: str, model_name: str, input_data):
         _TextInputIdsWrapper, _GRADIENT_FREE_TEXT_EXPLAINERS,
         _find_cam_target_layer,
     )
+    from backend.core.text_words import (
+        WordFeatureMask, WordTextMetrics, aggregate_words, compute_embedding_attribution,
+        compute_word_perturbation_attribution, normalize_word_attribution, pool_embedding_attribution,
+    )
     from backend.core.pnpxai_adapter import normalize_attribution, extract_metric_value
 
     from backend.core.device import begin_job, end_job
@@ -294,6 +308,7 @@ def _run_detect_rank(job_id: str, task: str, model_name: str, input_data):
         explainer_model = model
         text_input_ids = None
         tokens_for_viz = None
+        text_layout = None
         viz_input = input_data  # default fallback
 
         if task == "image":
@@ -307,7 +322,7 @@ def _run_detect_rank(job_id: str, task: str, model_name: str, input_data):
             viz_input = input_data
         elif task == "text":
             text = input_data if isinstance(input_data, str) else str(input_data)
-            target_class, predictions, emb, ids, tokens_for_viz, wrap = _run_text_inference(handler, model, text, model_name)
+            target_class, predictions, emb, ids, tokens_for_viz, text_layout, wrap = _run_text_inference(handler, model, text, model_name)
             input_tensor = emb
             text_input_ids = ids
             target_tensor = torch.tensor([target_class], dtype=torch.long)
@@ -353,10 +368,11 @@ def _run_detect_rank(job_id: str, task: str, model_name: str, input_data):
                 ExplainerClass = _get_pnpxai_explainer(exp_name)
 
                 if task == "text" and exp_name in _GRADIENT_FREE_TEXT_EXPLAINERS:
-                    from pnpxai.explainers.utils.feature_masks import NoMask1d
-                    active_model = _TextInputIdsWrapper(model)
+                    tokenizer = handler.get_tokenizer(model_name)
+                    special = torch.tensor(text_layout.fixed_mask, dtype=torch.bool, device=text_input_ids.device).view(1, -1)
+                    active_model = _TextInputIdsWrapper(model, text_input_ids, special, tokenizer.pad_token_id)
                     active_inp = text_input_ids.clone()
-                    exp_inst = ExplainerClass(active_model, feature_mask_fn=NoMask1d())
+                    exp_inst = ExplainerClass(active_model, feature_mask_fn=WordFeatureMask(text_layout))
                 elif task == "text" and exp_name in {"TextFeatureAblation", "TextOcclusion"}:
                     tokenizer = handler.get_tokenizer(model_name)
                     mask_id = tokenizer.mask_token_id
@@ -391,11 +407,63 @@ def _run_detect_rank(job_id: str, task: str, model_name: str, input_data):
                             exp_inst = exp_inst.set_target_layer(cam_layer)
 
                 job["current_step"] = "attribution"
-                attr_raw = exp_inst.attribute(active_inp, target_tensor)
-                attribution = normalize_attribution(attr_raw, task=task)
+                if task == "text" and exp_name in {"Gradient", "GradientXInput", "IntegratedGradients", "SmoothGrad", "VarGrad"}:
+                    attr_raw = compute_embedding_attribution(exp_name, active_model, active_inp, target_tensor, text_layout, exp_inst)
+                elif task == "text" and exp_name in {"TextFeatureAblation", "TextOcclusion"}:
+                    tokenizer = handler.get_tokenizer(model_name)
+                    mask_id = tokenizer.mask_token_id or tokenizer.unk_token_id or tokenizer.pad_token_id
+                    baseline = active_model.embedding_layer(torch.tensor([[mask_id]], device=active_inp.device)).detach()
+                    attr_raw = compute_word_perturbation_attribution(
+                        active_inp, target_tensor, active_model, baseline, text_layout, exp_name,
+                        window_words=int(getattr(exp_inst, "window_tokens", 3)),
+                        baseline_mode=getattr(exp_inst, "baseline_mode", "mask"),
+                    )
+                else:
+                    attr_raw = exp_inst.attribute(active_inp, target_tensor)
+                text_word_values = text_normalized = text_direction = None
+                if task == "text":
+                    token_scores, text_direction = pool_embedding_attribution(attr_raw, exp_name)
+                    text_word_values = aggregate_words(token_scores, text_layout, text_direction, method=exp_name)
+                    text_normalized = normalize_word_attribution(text_word_values, text_direction)
+                    attribution = text_normalized
+                else:
+                    attribution = normalize_attribution(attr_raw, task=task)
 
                 metrics = {}
-                for key, cls_name in METRIC_KEYS:
+                text_xai_metrics = None
+                if task == "text":
+                    tokenizer = handler.get_tokenizer(model_name)
+                    evaluator = WordTextMetrics(text_input_ids, tokenizer, text_layout,
+                                                text=str(input_data), prediction_model=model)
+                    def explain_variant(ids, variant_layout):
+                        if exp_name in _GRADIENT_FREE_TEXT_EXPLAINERS:
+                            variant_raw = exp_inst.attribute(ids, target_tensor)
+                        else:
+                            variant_embeds = active_model.embedding_layer(ids).detach().requires_grad_(True)
+                            if exp_name in {"Gradient", "GradientXInput", "IntegratedGradients", "SmoothGrad", "VarGrad"}:
+                                variant_raw = compute_embedding_attribution(exp_name, active_model, variant_embeds, target_tensor, variant_layout, exp_inst)
+                            elif exp_name in {"TextFeatureAblation", "TextOcclusion"}:
+                                mask_id = tokenizer.mask_token_id or tokenizer.unk_token_id or tokenizer.pad_token_id
+                                mask_emb = active_model.embedding_layer(torch.tensor([[mask_id]], device=ids.device)).detach()
+                                variant_raw = compute_word_perturbation_attribution(variant_embeds, target_tensor, active_model, mask_emb, variant_layout, exp_name)
+                            else:
+                                variant_raw = exp_inst.attribute(variant_embeds, target_tensor)
+                        pooled, direction = pool_embedding_attribution(variant_raw, exp_name)
+                        return aggregate_words(pooled, variant_layout, direction, method=exp_name)
+                    text_xai_metrics = {
+                        "robustness": evaluator.robustness(text_word_values, target_class, explain_variant),
+                        "faithfulness": evaluator.faithfulness(text_word_values, target_class, text_direction),
+                        "compactness": evaluator.compactness(text_word_values),
+                        "correctness": evaluator.correctness(text_word_values, target_class, text_direction),
+                    }
+                    text_xai_metrics = {k: v or {"raw": None, "score": None} for k, v in text_xai_metrics.items()}
+                    metrics = {
+                        "mu_fidelity": (text_xai_metrics["correctness"] or {}).get("score"),
+                        "abpc": (text_xai_metrics["faithfulness"] or {}).get("score"),
+                        "sensitivity": (text_xai_metrics["robustness"] or {}).get("score"),
+                        "complexity": (text_xai_metrics["compactness"] or {}).get("score"),
+                    }
+                for key, cls_name in ([] if task == "text" else METRIC_KEYS):
                     if task == "text" and cls_name == "MuFidelity":
                         metrics[key] = None
                         continue
@@ -413,11 +481,10 @@ def _run_detect_rank(job_id: str, task: str, model_name: str, input_data):
                 # explainer first. A metric that could not be computed (exception, or a
                 # NaN from the metric itself) counts as 0 rather than being dropped, so
                 # an explainer that produces no metrics at all can't win by default.
-                flip = {"sensitivity", "complexity"}
+                flip = set() if task == "text" else {"sensitivity", "complexity"}
                 scores = [
                     0.0 if v is None or math.isnan(v) else (-v if key in flip else v)
                     for key, v in metrics.items()
-                    if not (task == "text" and key == "mu_fidelity")
                 ]
                 avg = sum(scores) / len(scores) if scores else 0.0
 
@@ -425,18 +492,17 @@ def _run_detect_rank(job_id: str, task: str, model_name: str, input_data):
                 job["current_step"] = "visualization"
                 viz_path = os.path.join(job_dir, f"{exp_name}.png")
                 try:
-                    handler.render_result(attribution, viz_input, viz_path, display_name=display_name)
+                    if task == "text":
+                        handler.render_result(attribution, text_layout.words, viz_path, display_name=display_name, directionality=text_direction)
+                    else:
+                        handler.render_result(attribution, viz_input, viz_path, display_name=display_name)
                 except Exception as viz_err:
                     print(f"[detect-rank] viz failed for {exp_name}: {viz_err}")
 
                 # Build token attributions for text
                 token_attributions = None
                 if task == "text" and tokens_for_viz:
-                    attr_flat = attribution.flatten()
-                    token_attributions = [
-                        {"token": tokens_for_viz[ti], "score": float(attr_flat[ti]) if ti < len(attr_flat) else 0.0}
-                        for ti in range(len(tokens_for_viz))
-                    ]
+                    token_attributions = [{"token": w, "score": float(v)} for w, v in zip(text_layout.words, text_word_values)]
 
                 info = explainer_info_map.get(exp_name, {})
                 results.append({
@@ -456,9 +522,15 @@ def _run_detect_rank(job_id: str, task: str, model_name: str, input_data):
                     "visualization_url": f"/api/jobs/{explain_job_id}/visualizations/{exp_name}.png",
                     "mu_fidelity": round(metrics["mu_fidelity"], 4) if metrics.get("mu_fidelity") is not None else None,
                     "abpc": round(metrics["abpc"], 4) if metrics.get("abpc") is not None else None,
-                    "sensitivity": round(-metrics["sensitivity"], 4) if metrics.get("sensitivity") is not None else None,
-                    "complexity": round(-metrics["complexity"], 4) if metrics.get("complexity") is not None else None,
+                    "sensitivity": round(metrics["sensitivity"] if task == "text" else -metrics["sensitivity"], 4) if metrics.get("sensitivity") is not None else None,
+                    "complexity": round(metrics["complexity"] if task == "text" else -metrics["complexity"], 4) if metrics.get("complexity") is not None else None,
                     "token_attributions": token_attributions,
+                    "word_attributions": token_attributions if task == "text" else None,
+                    "normalized_word_attributions": ([{"token": w, "score": float(v)} for w, v in zip(text_layout.words, text_normalized)] if task == "text" else None),
+                    "xai_metrics": text_xai_metrics,
+                    "attribution_directionality": text_direction if task == "text" else None,
+                    "normalized_word_attributions": ([{"token": w, "score": float(v)} for w, v in zip(text_layout.words, text_normalized)] if task == "text" else None),
+                    "xai_metrics": text_xai_metrics,
                     "not_supported_reason": None,
                     "error_message": None,
                     "current_step": None,
@@ -730,6 +802,8 @@ async def get_visualization(job_id: str, filename: str):
         return FileResponse(viz_path, media_type="application/zip", filename=filename)
     if filename.endswith(".xlsx"):
         return FileResponse(viz_path, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename=filename)
+    if filename.endswith(".json.gz"):
+        return FileResponse(viz_path, media_type="application/gzip", filename=filename)
     return FileResponse(viz_path, media_type="image/png")
 
 

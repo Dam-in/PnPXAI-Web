@@ -155,9 +155,21 @@ class TextTaskHandler(TaskHandler):
 
     def tokenize(self, text: str, model_name: str):
         tokenizer = self.get_tokenizer(model_name)
-        encoded = tokenizer(text, return_tensors="pt", truncation=True, max_length=128, padding=True)
+        try:
+            encoded = tokenizer(text, return_tensors="pt", truncation=True, max_length=128, padding=True,
+                                return_offsets_mapping=True, return_special_tokens_mask=True)
+            offsets = encoded.pop("offset_mapping")[0].tolist()
+            special_mask = encoded.pop("special_tokens_mask")[0].tolist()
+        except (NotImplementedError, TypeError, ValueError):
+            encoded = tokenizer(text, return_tensors="pt", truncation=True, max_length=128, padding=True,
+                                return_special_tokens_mask=True)
+            special_mask = encoded.pop("special_tokens_mask")[0].tolist()
+            offsets = None
         tokens = tokenizer.convert_ids_to_tokens(encoded["input_ids"][0])
-        return encoded, tokens
+        from backend.core.text_words import make_word_layout
+        layout = make_word_layout(text, encoded["input_ids"][0], tokens, tokenizer,
+                                  offsets=offsets, special_tokens_mask=special_mask)
+        return encoded, tokens, layout
 
     def preprocess_input(self, raw_data: Any) -> Any:
         return raw_data
@@ -167,6 +179,6 @@ class TextTaskHandler(TaskHandler):
         return TextModality()
 
     def render_result(self, attribution: np.ndarray, input_data: Any, output_path: str,
-                      display_name: str | None = None) -> str:
-        tokens = input_data if isinstance(input_data, list) else str(input_data).split()
-        return render_text_attribution(tokens, attribution, output_path)
+                      display_name: str | None = None, directionality: str = "signed") -> str:
+        words = input_data if isinstance(input_data, list) else str(input_data).split()
+        return render_text_attribution(words, attribution, output_path, directionality=directionality)

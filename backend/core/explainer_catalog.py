@@ -24,6 +24,7 @@ _META = {
     "AttentionRollout":       ("Attention Rollout", 3, 12),
     "TransformerAttribution": ("Transformer Attribution", 5, 13),
     "LRP":                    ("LRP", 3, 20),
+    "LRPUniformEpsilon":      ("LRP (Uniform Epsilon)", 5, 21),
     # "LRPEpsilonPlus":         ("LRP (Epsilon+)", 3, 21),
     # "LRPEpsilonGammaBox":     ("LRP (Epsilon-γ-box)", 3, 22),
     # "LRPEpsilonAlpha2Beta1":  ("LRP (α2β1)", 3, 23),

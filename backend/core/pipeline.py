@@ -10,7 +10,6 @@ import torch
 
 from backend.tasks import get_task_handler
 from backend.core.pnpxai_adapter import normalize_attribution, extract_metric_value
-from backend.core.text_metrics import TextTokenMetrics
 from backend.core.job_manager import (
     get_uploaded_data, update_job_status, update_job_predictions, update_job_forecast,
     update_job_result, update_result_step, rank_completed_results, VISUALIZATION_DIR,
@@ -322,12 +321,18 @@ class _TextInputIdsWrapper(torch.nn.Module):
     These perturbation-based methods don't need gradients and work at the token
     level using NoMask1d feature masks, so they need (bsz, seq_len) integer input.
     """
-    def __init__(self, model):
+    def __init__(self, model, original_ids=None, special_mask=None, pad_token_id=None):
         super().__init__()
         self.model = model
+        self.register_buffer("original_ids", original_ids.clone() if original_ids is not None else None)
+        self.register_buffer("special_mask", special_mask.clone().bool() if special_mask is not None else None)
+        self.pad_token_id = pad_token_id
 
     def forward(self, input_ids):
-        output = self.model(input_ids=input_ids)
+        if self.original_ids is not None and self.special_mask is not None:
+            input_ids = torch.where(self.special_mask.expand_as(input_ids), self.original_ids.expand_as(input_ids), input_ids)
+        attention_mask = None if self.pad_token_id is None else input_ids.ne(self.pad_token_id).long()
+        output = self.model(input_ids=input_ids, attention_mask=attention_mask)
         logits = output.logits if hasattr(output, "logits") else output[0]
         return logits
 
@@ -335,7 +340,7 @@ class _TextInputIdsWrapper(torch.nn.Module):
 def _run_text_inference(handler, model, raw_text, model_name):
     """Run text classification inference. Returns wrapper model + embeddings for XAI."""
     from backend.core.device import model_device
-    encoded, tokens = handler.tokenize(raw_text, model_name)
+    encoded, tokens, word_layout = handler.tokenize(raw_text, model_name)
     input_ids = encoded["input_ids"].to(model_device(model))
 
     model.eval()
@@ -366,7 +371,7 @@ def _run_text_inference(handler, model, raw_text, model_name):
     input_embeds = embedding_layer(input_ids).detach().requires_grad_(True)
     wrapper_model = _TextEmbeddingWrapper(model, embedding_layer)
 
-    return target_class, predictions, input_embeds, input_ids, tokens, wrapper_model
+    return target_class, predictions, input_embeds, input_ids, tokens, word_layout, wrapper_model
 
 
 def _run_ts_backtest(
@@ -615,7 +620,16 @@ def run_explanation_pipeline(
 
         # Task-specific inference
         tokens_for_viz = None
+        text_layout = None
         from backend.models.ecg_diagnosis import DIAGNOSIS_MODELS
+        from backend.models.moment_ecg_diagnosis import MODEL_NAME as MOMENT_ECG_CLASSIFIER
+        if task == "timeseries" and model_name == MOMENT_ECG_CLASSIFIER:
+            from backend.core.moment_ecg_diagnosis_explanation import run_moment_ecg_diagnosis_explanation
+            run_moment_ecg_diagnosis_explanation(
+                job_id, model, handler.preprocess_input(raw_data), params.get("data_name"),
+                explainer_names, use_hpo=bool(params.get("use_hpo")),
+            )
+            return
         if task == "timeseries" and model_name in DIAGNOSIS_MODELS:
             from backend.core.ecg_diagnosis_explanation import run_ecg_diagnosis_explanation
             run_ecg_diagnosis_explanation(
@@ -632,7 +646,7 @@ def run_explanation_pipeline(
             update_job_predictions(job_id, predictions)
         elif task == "text":
             text = raw_data if isinstance(raw_data, str) else str(raw_data)
-            target_class, predictions, input_tensor, text_input_ids, tokens_for_viz, wrapper_model = _run_text_inference(handler, model, text, model_name)
+            target_class, predictions, input_tensor, text_input_ids, tokens_for_viz, text_layout, wrapper_model = _run_text_inference(handler, model, text, model_name)
             explainer_model = wrapper_model  # use embedding wrapper for XAI
             update_job_predictions(job_id, predictions)
         else:
@@ -674,7 +688,8 @@ def run_explanation_pipeline(
         text_metrics = None
         if task == "text":
             tok = handler.get_tokenizer(model_name)
-            text_metrics = TextTokenMetrics(text_input_ids, tok, text=text, prediction_model=model, embedding_layer=explainer_model.embedding_layer)
+            from backend.core.text_words import WordTextMetrics
+            text_metrics = WordTextMetrics(text_input_ids, tok, text_layout, text=text, prediction_model=model)
             hpo_mask_token_id = tok.mask_token_id if tok.mask_token_id is not None else tok.pad_token_id
 
         # For each explainer: attribution + metrics + visualization
@@ -723,10 +738,12 @@ def run_explanation_pipeline(
                                               "LRPEpsilonGammaBox", "LRPEpsilonAlpha2Beta1", "RAP"}
                 from backend.core.device import model_device
                 if task == "text" and exp_name in _GRADIENT_FREE_TEXT_EXPLAINERS:
-                    from pnpxai.explainers.utils.feature_masks import NoMask1d
-                    active_model = _TextInputIdsWrapper(model)
+                    from backend.core.text_words import WordFeatureMask
+                    special_mask = torch.tensor(text_layout.fixed_mask, dtype=torch.bool, device=text_input_ids.device).view(1, -1)
+                    active_model = _TextInputIdsWrapper(model, text_input_ids, special_mask,
+                                                        handler.get_tokenizer(model_name).pad_token_id)
                     active_inp = text_input_ids.clone()
-                    explainer_instance = ExplainerClass(active_model, feature_mask_fn=NoMask1d())
+                    explainer_instance = ExplainerClass(active_model, feature_mask_fn=WordFeatureMask(text_layout))
                 elif task == "text" and exp_name in {"TextFeatureAblation", "TextOcclusion"}:
                     tokenizer = handler.get_tokenizer(model_name)
                     mask_id = tokenizer.mask_token_id
@@ -792,6 +809,8 @@ def run_explanation_pipeline(
                             explainer_instance, active_model, active_inp, target_tensor,
                             should_stop=lambda: is_cancel_requested(job_id),
                             task=task, mask_token_id=hpo_mask_token_id,
+                            text_layout=text_layout if task == "text" else None,
+                            text_metrics=text_metrics if task == "text" else None,
                         )
                     except Exception as e:
                         print(f"[{exp_name}] HPO failed, using default params: {type(e).__name__}: {e}")
@@ -803,12 +822,28 @@ def run_explanation_pipeline(
                 _raise_if_cancelled(job_id)
                 update_result_step(job_id, exp_name, attribution_step)
                 signed_text_attribution = None
+                text_token_scores = None
+                normalized_word_attribution = None
                 ig_completeness = None
                 forecast_ig = task == "timeseries" and model_name == "moment" and exp_name == "IntegratedGradients"
                 if active_inp is not None:
                     # Use sliding window for large timeseries
                     ts_window_size = params.get("window_size", 512)
-                    if forecast_ig:
+                    if task == "text" and exp_name in {"Gradient", "GradientXInput", "IntegratedGradients", "SmoothGrad", "VarGrad"}:
+                        from backend.core.text_words import compute_embedding_attribution
+                        attribution_raw = compute_embedding_attribution(
+                            exp_name, explainer_model, active_inp, target_tensor, text_layout, explainer_instance,
+                        )
+                    elif task == "text" and exp_name in {"TextFeatureAblation", "TextOcclusion"}:
+                        from backend.core.text_words import compute_word_perturbation_attribution
+                        mask_ids = torch.tensor([[tokenizer.mask_token_id]], device=active_inp.device)
+                        mask_embedding = explainer_model.embedding_layer(mask_ids).detach()
+                        attribution_raw = compute_word_perturbation_attribution(
+                            active_inp, target_tensor, explainer_model, mask_embedding, text_layout,
+                            exp_name, window_words=int(getattr(explainer_instance, "window_tokens", getattr(explainer_instance, "window_words", 3))),
+                            baseline_mode=getattr(explainer_instance, "baseline_mode", "mask"),
+                        )
+                    elif forecast_ig:
                         from backend.core.forecast_ig import ForecastIntegratedGradients
                         explainer_instance = ForecastIntegratedGradients(active_model)
                         attribution_raw, ig_completeness = explainer_instance.checked_attribute(
@@ -826,18 +861,12 @@ def run_explanation_pipeline(
                         except TypeError:
                             attribution_raw = explainer_instance.attribute(inputs=active_inp, targets=target_tensor)
                     if task == "text":
-                        signed_text_attribution = attribution_raw
-                    if hpo_postprocessor is not None and task == "text":
-                        # Text: the postprocessor pools to one score per token, (B, L).
-                        # Metrics perturb the inputs, which for gradient explainers are
-                        # (B, L, D) embeddings — repeat each token's score across D, as
-                        # HPO did when it scored the trials.
-                        from backend.core.hpo import broadcast_to_tokens
-                        pooled = hpo_postprocessor(attribution_raw).detach()
-                        # Display signed token contributions independently of the
-                        # postprocessing used to score HPO trials and metrics.
-                        attribution = normalize_attribution(attribution_raw, task=task)
-                        attribution_raw = broadcast_to_tokens(pooled, active_inp)
+                        from backend.core.text_words import aggregate_words, normalize_word_attribution, pool_embedding_attribution
+                        token_scores, attribution_directionality = pool_embedding_attribution(attribution_raw, exp_name)
+                        signed_text_attribution = aggregate_words(token_scores, text_layout, attribution_directionality, method=exp_name)
+                        normalized_word_attribution = normalize_word_attribution(signed_text_attribution, attribution_directionality)
+                        attribution = normalized_word_attribution
+                        text_token_scores = token_scores
                     elif hpo_postprocessor is not None:
                         # Metrics score the postprocessed (B, H, W) map, as HPO did.
                         # Add a channel dim so normalize_attribution reads it as an image.
@@ -845,8 +874,6 @@ def run_explanation_pipeline(
                         attribution = normalize_attribution(attribution_raw.unsqueeze(1), task=task)
                     else:
                         attribution = normalize_attribution(attribution_raw, task=task)
-                    if task == "text":
-                        signed_text_attribution = attribution_raw
                 else:
                     attribution = np.zeros(10)
                     attribution_raw = torch.zeros(1, 10)
@@ -914,20 +941,48 @@ def run_explanation_pipeline(
                         metric_values[metric_name.lower()] = None
 
                 xai_metrics = None
-                attribution_directionality = None
+                if task != "text":
+                    attribution_directionality = None
                 if task == "text" and signed_text_attribution is not None:
-                    # LIME and KernelSHAP coefficients and perturbation deltas carry sign;
-                    # VarGrad is variance magnitude and is evaluated as directionless.
-                    directionless = {"VarGrad"}
-                    signed = exp_name not in directionless
-                    attribution_directionality = "signed" if signed else "unsigned"
+                    from backend.core.text_words import compute_embedding_attribution, compute_word_perturbation_attribution
+
+                    def explain_variant(variant_ids, variant_layout):
+                        if exp_name in _GRADIENT_FREE_TEXT_EXPLAINERS:
+                            variant_raw = explainer_instance.attribute(variant_ids, target_tensor)
+                        else:
+                            variant_embeds = explainer_model.embedding_layer(variant_ids).detach().requires_grad_(True)
+                            if exp_name in {"Gradient", "GradientXInput", "IntegratedGradients", "SmoothGrad", "VarGrad"}:
+                                variant_raw = compute_embedding_attribution(
+                                    exp_name, explainer_model, variant_embeds, target_tensor, variant_layout, explainer_instance,
+                                )
+                            elif exp_name in {"TextFeatureAblation", "TextOcclusion"}:
+                                variant_tokenizer = handler.get_tokenizer(model_name)
+                                mask_id = variant_tokenizer.mask_token_id
+                                if mask_id is None:
+                                    mask_id = variant_tokenizer.unk_token_id or variant_tokenizer.pad_token_id
+                                mask_embedding = explainer_model.embedding_layer(
+                                    torch.tensor([[mask_id]], device=variant_ids.device)
+                                ).detach()
+                                variant_raw = compute_word_perturbation_attribution(
+                                    variant_embeds, target_tensor, explainer_model, mask_embedding,
+                                    variant_layout, exp_name,
+                                    window_words=int(getattr(explainer_instance, "window_tokens", getattr(explainer_instance, "window_words", 3))),
+                                    baseline_mode=getattr(explainer_instance, "baseline_mode", "mask"),
+                                )
+                            else:
+                                variant_raw = explainer_instance.attribute(variant_embeds, target_tensor)
+                        variant_tokens, variant_direction = pool_embedding_attribution(variant_raw, exp_name)
+                        if variant_direction != attribution_directionality:
+                            return np.zeros(len(text_layout.words), dtype=np.float64)
+                        return aggregate_words(variant_tokens, variant_layout, variant_direction, method=exp_name)
+
                     _raise_if_cancelled(job_id)
                     update_result_step(job_id, exp_name, "Evaluating Text XAI metrics")
                     xai_metrics = {
-                        "robustness": text_metrics.robustness(explainer_instance, active_model, active_inp, target_class, signed_text_attribution, signed=signed, postprocessor=hpo_postprocessor),
-                        "faithfulness": text_metrics.faithfulness(signed_text_attribution, target_class, signed=signed),
+                        "robustness": text_metrics.robustness(signed_text_attribution, target_class, explain_variant),
+                        "faithfulness": text_metrics.faithfulness(signed_text_attribution, target_class, attribution_directionality),
                         "compactness": text_metrics.compactness(signed_text_attribution),
-                        "correctness": text_metrics.correctness(signed_text_attribution, target_class, signed=signed),
+                        "correctness": text_metrics.correctness(signed_text_attribution, target_class, attribution_directionality),
                     }
                     # Undefined correlations / zero attribution distributions are stored
                     # as explicit missing raw+score pairs so the API schema can serialize them.
@@ -943,21 +998,58 @@ def run_explanation_pipeline(
                 update_result_step(job_id, exp_name, "Generating heatmap")
                 viz_path = os.path.join(job_dir, f"{exp_name}.png")
                 if tokens_for_viz:
-                    viz_input = tokens_for_viz
+                    viz_input = text_layout.words if task == "text" else tokens_for_viz
                 elif task == "timeseries" and isinstance(input_data, dict):
                     viz_input = input_data
                 else:
                     viz_input = raw_data
-                handler.render_result(attribution, viz_input, viz_path, display_name=display_name)
+                if task == "text":
+                    handler.render_result(attribution, viz_input, viz_path, display_name=display_name,
+                                          directionality=attribution_directionality)
+                else:
+                    handler.render_result(attribution, viz_input, viz_path, display_name=display_name)
 
                 # Build token attribution data for frontend highlighting (text only)
                 token_attributions = None
                 if task == "text" and tokens_for_viz:
-                    attr_flat = attribution.flatten()
+                    attr_flat = text_token_scores.detach().cpu().reshape(-1).numpy()
                     token_attributions = [
                         {"token": tokens_for_viz[i], "score": float(attr_flat[i]) if i < len(attr_flat) else 0.0}
-                        for i in range(len(tokens_for_viz))
+                        for i in range(len(tokens_for_viz)) if not text_layout.special_mask[i] and text_layout.token_to_word[i] >= 0
                     ]
+
+                word_attributions = None
+                normalized_word_attributions = None
+                attribution_data_url = None
+                if task == "text" and signed_text_attribution is not None:
+                    word_attributions = [
+                        {"token": word, "score": float(value)}
+                        for word, value in zip(text_layout.words, signed_text_attribution)
+                    ]
+                    normalized_word_attributions = [
+                        {"token": word, "score": float(value)}
+                        for word, value in zip(text_layout.words, normalized_word_attribution)
+                    ]
+                    artifact_name = f"{exp_name}_attributions.json.gz"
+                    artifact_path = os.path.join(job_dir, artifact_name)
+                    import gzip
+                    import json
+                    raw_embedding = attribution_raw.detach().cpu().squeeze(0).tolist() if torch.is_tensor(attribution_raw) and attribution_raw.ndim == 3 else None
+                    artifact = {
+                        "explainer": exp_name,
+                        "directionality": attribution_directionality,
+                        "raw_embedding_attributions": raw_embedding,
+                        "raw_token_attributions": [
+                            {"token": tokens_for_viz[i], "score": float(text_token_scores[i]),
+                             "special": bool(text_layout.special_mask[i]), "word_index": text_layout.token_to_word[i]}
+                            for i in range(len(tokens_for_viz))
+                        ],
+                        "raw_word_attributions": word_attributions,
+                        "normalized_word_attributions": normalized_word_attributions,
+                    }
+                    with gzip.open(artifact_path, "wt", encoding="utf-8") as artifact_file:
+                        json.dump(artifact, artifact_file, ensure_ascii=False, separators=(",", ":"))
+                    attribution_data_url = f"/api/jobs/{job_id}/visualizations/{artifact_name}"
 
                 result_entry = {
                     "explainer_name": exp_name,
@@ -972,6 +1064,9 @@ def run_explanation_pipeline(
                     "complexity": (metric_values.get("interval_compactness") if forecast_wave_intervals
                                    else round(metric_values["complexity"] if task == "text" else -metric_values["complexity"], 4) if metric_values.get("complexity") is not None else None),
                     "token_attributions": token_attributions,
+                    "word_attributions": word_attributions,
+                    "normalized_word_attributions": normalized_word_attributions,
+                    "attribution_data_url": attribution_data_url,
                     "xai_metrics": xai_metrics,
                     "attribution_directionality": attribution_directionality,
                     "forecast_wave_intervals": forecast_wave_intervals,

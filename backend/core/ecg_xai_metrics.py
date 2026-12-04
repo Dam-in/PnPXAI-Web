@@ -30,7 +30,7 @@ def sensitivity(attribution, perturbed_attributions):
     baseline_norm = torch.linalg.vector_norm(attribution.double())
     if baseline_norm == 0:
         return None, None
-    differences = perturbed_attributions.double() - attribution
+    differences = perturbed_attributions.detach().double() - attribution.detach().double()
     value = float((torch.linalg.vector_norm(differences, dim=1) / baseline_norm).amax())
     return (value, 1.0 / (1.0 + value)) if math.isfinite(value) else (None, None)
 
@@ -44,11 +44,13 @@ def correctness(attribution_sums, score_drops):
 
 
 class ECGXAIMetrics:
-    def __init__(self, signal, reference, model, check_cancelled, *, perturbations=8, deletion_steps=20, subsets=150):
+    def __init__(self, signal, reference, model, check_cancelled, *, target_class=1,
+                 perturbations=8, deletion_steps=20, subsets=150):
         self.signal = signal
         self.reference = reference
         self.model = model
         self.check_cancelled = check_cancelled
+        self.target_class = target_class
         self.count = signal.numel()
         self.deletion_steps = deletion_steps
         self.subsets = subsets
@@ -66,7 +68,7 @@ class ECGXAIMetrics:
         for batch in masks.split(32):
             self.check_cancelled()
             edited = torch.where(batch.reshape(-1, *self.signal.shape[1:]), self.reference, self.signal)
-            probabilities.append(self.model(edited).softmax(dim=-1)[:, 1].double())
+            probabilities.append(self.model(edited).softmax(dim=-1)[:, self.target_class].double())
         return torch.cat(probabilities)
 
     def _abpc(self, attribution):

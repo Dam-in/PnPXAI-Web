@@ -18,7 +18,7 @@ import threading
 from typing import Optional
 
 from backend.core.job_manager import (
-    VISUALIZATION_DIR, update_job_status, update_job_predictions, update_job_forecast,
+    VISUALIZATION_DIR, update_job_status, update_job_predictions, update_job_forecast, update_job_heart_rate,
     update_job_result, rank_completed_results, is_cancel_requested, settle_cancelled_job,
 )
 
@@ -30,7 +30,7 @@ MANIFEST_PATH = os.path.join(PRECOMPUTED_DIR, "manifest.json")
 # Entries written under an older version are ignored and recomputed.
 CACHE_VERSION = 1
 TEXT_CACHE_VERSION = 4
-TIMESERIES_CACHE_VERSION = 8
+TIMESERIES_CACHE_VERSION = 9
 
 
 def cache_version(task: str) -> int:
@@ -166,6 +166,8 @@ def _serve_precomputed(
         update_job_predictions(job_id, cached["predictions"])
     if cached.get("forecast"):
         update_job_forecast(job_id, cached["forecast"])
+    if cached.get("heart_rate"):
+        update_job_heart_rate(job_id, cached["heart_rate"])
 
     src_dir = sample_cache_dir(task, model_name, file_hash)
     dest_dir = os.path.join(VISUALIZATION_DIR, job_id)
@@ -203,6 +205,7 @@ def _serve_precomputed(
             "ig_completeness": cached_r.get("ig_completeness"),
             "hpo_params": cached_r.get("hpo_params"),
             "hpo_seconds": cached_r.get("hpo_seconds"),
+            "wave_attribution": cached_r.get("wave_attribution"),
         }
         entries.append(entry)
         update_job_result(job_id, entry)

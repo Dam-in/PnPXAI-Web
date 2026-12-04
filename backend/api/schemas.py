@@ -105,6 +105,9 @@ class ExplainerResult(BaseModel):
     not_supported_reason: Optional[str] = None
     error_message: Optional[str] = None
     token_attributions: Optional[list[TokenAttribution]] = None
+    word_attributions: Optional[list[TokenAttribution]] = None
+    normalized_word_attributions: Optional[list[TokenAttribution]] = None
+    attribution_data_url: Optional[str] = None
     current_step: Optional[str] = None
     wave_attribution: Optional[ECGWaveAttribution] = None
     xai_metrics: Optional[dict[str, XAIMetricValue]] = None

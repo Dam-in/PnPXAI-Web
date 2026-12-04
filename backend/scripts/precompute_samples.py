@@ -46,10 +46,9 @@ from backend.core.precompute_cache import (
 )
 
 SAMPLE_ROOT = "sample_data"
-# Time-series is excluded by default: its models have no trained classifier yet
-# (Simple-CNN/InceptionTime are fully random, MOMENT's classification head is random),
-# so caching their output isn't meaningful. Re-enable once trained models land.
-DEFAULT_TASKS = ["image", "text"]
+# Time-series includes the trained MOMENT Lead II binary classifier; its two built-in
+# ECG samples receive per-explainer HPO and manifest caching like image/text.
+DEFAULT_TASKS = ["image", "text", "timeseries"]
 ALL_TASKS = ["image", "text", "timeseries"]
 # Tasks whose samples are served with HPO-tuned results
 HPO_TASKS = {"image", "text"}
@@ -111,6 +110,7 @@ def _result_to_cache_entry(r) -> dict:
         "ig_completeness": r.ig_completeness.model_dump() if r.ig_completeness else None,
         "hpo_params": r.hpo_params,
         "hpo_seconds": r.hpo_seconds,
+        "wave_attribution": r.wave_attribution.model_dump() if r.wave_attribution else None,
     }
 
 
@@ -126,7 +126,10 @@ def _record_hpo_timing(task: str, model_name: str, results, elapsed: float) -> N
         record_timing(task, model_name, r.explainer_name, r.hpo_seconds + overhead)
 
 
-def precompute(tasks: list[str], force: bool = False, shard: tuple[int, int] = (0, 1)) -> None:
+def precompute(
+    tasks: list[str], force: bool = False, shard: tuple[int, int] = (0, 1),
+    sample_names: set[str] | None = None,
+) -> None:
     manifest = _load_manifest()
     skipped, done, failed_combos = 0, 0, []
     combo_idx = -1
@@ -141,6 +144,8 @@ def precompute(tasks: list[str], force: bool = False, shard: tuple[int, int] = (
                 raw = f.read()
             file_hash = file_sha256(raw)
             sample_name = os.path.basename(sample_path)
+            if sample_names is not None and sample_name not in sample_names:
+                continue
 
             for model_info in handler.get_models():
                 model_name = model_info["name"]
@@ -155,7 +160,8 @@ def precompute(tasks: list[str], force: bool = False, shard: tuple[int, int] = (
                 combo_idx += 1
                 if combo_idx % shard[1] != shard[0]:
                     continue
-                use_hpo = task in HPO_TASKS
+                from backend.models.moment_ecg_diagnosis import MODEL_NAME as MOMENT_ECG_CLASSIFIER
+                use_hpo = task in HPO_TASKS or (task == "timeseries" and model_name == MOMENT_ECG_CLASSIFIER)
                 # Detection-driven list — same set the UI offers, so a cached hit is exact.
                 explainer_names = [
                     e["name"] for e in handler.get_explainers(model_name)
@@ -212,6 +218,7 @@ def precompute(tasks: list[str], force: bool = False, shard: tuple[int, int] = (
                         "hpo": use_hpo,
                         "predictions": [p.model_dump() for p in job.predictions] if job.predictions else None,
                         "forecast": job.forecast.model_dump() if job.forecast else None,
+                        "heart_rate": job.heart_rate.model_dump() if job.heart_rate else None,
                         "results": [_result_to_cache_entry(r) for r in job.results],
                     })
                     if use_hpo:
@@ -240,14 +247,19 @@ def precompute(tasks: list[str], force: bool = False, shard: tuple[int, int] = (
 if __name__ == "__main__":
     argv = sys.argv[1:]
     shard = (0, 1)
+    sample_names = None
     if "--shard" in argv:
         i = argv.index("--shard")
         k, n = argv[i + 1].split("/")
         shard = (int(k), int(n))
+        del argv[i:i + 2]
+    if "--samples" in argv:
+        i = argv.index("--samples")
+        sample_names = {name for name in argv[i + 1].split(",") if name}
         del argv[i:i + 2]
     args = [a for a in argv if not a.startswith("--")]
     force = "--force" in argv
     for t in args:
         if t not in ALL_TASKS:
             sys.exit(f"unknown task: {t} (choose from {ALL_TASKS})")
-    precompute(args or DEFAULT_TASKS, force=force, shard=shard)
+    precompute(args or DEFAULT_TASKS, force=force, shard=shard, sample_names=sample_names)

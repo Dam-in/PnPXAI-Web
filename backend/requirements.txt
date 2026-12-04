@@ -18,6 +18,8 @@ huggingface_hub==1.23.0
 tokenizers==0.22.2
 safetensors==0.8.0
 momentfm==0.1.4
+neurokit2==0.3.0
+PyWavelets==1.8.0
 
 # XAI (pnpxai also pulls in zennit, optuna, scikit-learn, ...)
 pnpxai==0.1.4
@@ -30,6 +32,7 @@ pandas==2.3.3
 pillow==12.3.0
 matplotlib==3.10.9
 openpyxl==3.1.5
+opencv-python-headless==4.12.0.88
 
 # ToxiGen training script (backend/scripts/train_toxigen.py)
 scikit-learn==1.7.2
