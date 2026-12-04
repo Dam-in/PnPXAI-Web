@@ -1,5 +1,5 @@
 "use client";
-import { isEcgDiagnosisModel, UNIVARIATE_ECG_MODEL } from "@/lib/ecg-diagnosis";
+import { isEcgDiagnosisModel, MULTIVARIATE_ECG_MODEL, UNIVARIATE_ECG_MODEL, CNN_UNIVARIATE_ECG_MODEL } from "@/lib/ecg-diagnosis";
 import { useEffect, useRef, useState } from "react";
 import { ModelInfo, TaskType } from "@/lib/types";
 import { getModels, uploadModel, validateHfModel } from "@/lib/api";
@@ -82,7 +82,7 @@ export default function ModelDataSelector({ task, model, onModelSelect, onDataRe
   if (!task) {
     return (
       <div className="space-y-2">
-        <label className="block text-base font-semibold text-gray-700">Model &amp; Data</label>
+        <label className="block text-base font-semibold text-gray-700">MODEL &amp; DATA</label>
         <p className="text-xs text-gray-400">Select a task first</p>
       </div>
     );
@@ -174,9 +174,9 @@ export default function ModelDataSelector({ task, model, onModelSelect, onDataRe
                     <option
                       key={m.name}
                       value={m.name}
-                      title={isEcgDiagnosisModel(m.name) ? `Display label · ${m.name === UNIVARIATE_ECG_MODEL ? "Lead II" : "12-lead"} ECG CNN` : undefined}
+                      title={isEcgDiagnosisModel(m.name) ? m.name === UNIVARIATE_ECG_MODEL ? "MOMENT-1-small fine-tuned for binary ECG classification" : `${m.name === MULTIVARIATE_ECG_MODEL ? "12-lead" : "Lead II"} ECG residual CNN` : undefined}
                     >
-                      {isEcgDiagnosisModel(m.name) ? "MOMENT" : m.architecture ? `${m.display_name} (${m.architecture})` : m.display_name}
+                      {m.name === UNIVARIATE_ECG_MODEL ? "MOMENT-1-small" : m.name === CNN_UNIVARIATE_ECG_MODEL ? "Residual CNN · Lead II" : m.name === MULTIVARIATE_ECG_MODEL ? "Residual CNN · 12-lead" : m.architecture ? `${m.display_name} (${m.architecture})` : m.display_name}
                     </option>
                   ))}
                 </select>

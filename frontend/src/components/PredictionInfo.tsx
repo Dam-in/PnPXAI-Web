@@ -523,10 +523,11 @@ const SECTION_LABEL_STYLE = "font-semibold text-gray-600 uppercase tracking-wide
 export const SECTION_LABEL = `text-xs ${SECTION_LABEL_STYLE}`;
 
 // Header of the panel: which model produced the Input/Output below it.
-export function ModelHeader({ task, modelName, displayName, dataName, explainer, optimize }: {
+export function ModelHeader({ task, modelName, displayName, modelTypeLabel, dataName, explainer, optimize }: {
   task: TaskType;
   modelName: string;
   displayName?: string;
+  modelTypeLabel?: string;
   dataName?: string | null;
   explainer?: ReactNode;
   optimize?: ReactNode;
@@ -555,6 +556,7 @@ export function ModelHeader({ task, modelName, displayName, dataName, explainer,
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-[0.625rem] font-semibold text-gray-400 uppercase tracking-wide mr-0.5">Model</span>
           <h3 title={displayName ? info?.description : undefined} className={`truncate font-semibold text-gray-800 ${task === "image" ? "text-lg" : "text-base"}`}>{title || "\u00a0"}</h3>
+          {modelTypeLabel && <span className="shrink-0 text-xs font-medium text-gray-500">{modelTypeLabel}</span>}
         </div>
       </div>
       {explainer && (
@@ -694,18 +696,24 @@ export default function PredictionInfo({ dataUrl, predictions, forecast, task, m
     return (
       <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border-2 border-[#6519AC] bg-white px-4 py-3 shadow-[0_3px_14px_rgba(101,25,172,0.10)]">
         <ModelHeader task={task} modelName={modelName} dataName={dataName} explainer={bestHeading} optimize={bestOptimize} />
-        <div className={`grid min-h-0 flex-1 gap-3 ${task === "text" ? "grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] grid-rows-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.8fr)]" : "grid-cols-3"}`}>
+        <div className={`grid min-h-0 flex-1 gap-3 ${task === "text" ? "grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] grid-rows-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)]" : "grid-cols-3"}`}>
           <section className={`flex min-h-0 min-w-0 flex-col gap-1.5 ${task === "text" ? "col-start-1 row-start-1" : ""}`}>
-            <h3 className={sectionLabel}>Input</h3>
             {task === "text" ? (
-              <div
-                className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border bg-gray-50 p-2.5 font-hand font-light leading-snug text-gray-800"
-                style={{ fontSize: "clamp(1rem, min(1.2vw, 1.7dvh), 1.375rem)" }}
-              >
-                {textContent ?? "Loading..."}
+              <div className="flex min-h-0 min-w-0 flex-1 items-stretch gap-2 overflow-hidden">
+                <h3 className={`${sectionLabel} w-14 shrink-0 pt-2`}>Input</h3>
+                <p
+                  title={textContent ?? "Loading..."}
+                  className="min-h-0 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words rounded-md border bg-gray-50 px-2.5 py-2 font-hand font-light leading-snug text-gray-800"
+                  style={{ fontSize: "clamp(0.9375rem, min(1.15vw, 1.6dvh), 1.2rem)" }}
+                >
+                  {textContent ?? "Loading..."}
+                </p>
               </div>
-            ) : dataUrl && (
-              <RetryImage src={dataUrl} alt="Original" className="min-h-0 w-full flex-1 rounded-lg object-cover" />
+            ) : (
+              <>
+                <h3 className={sectionLabel}>Input</h3>
+                {dataUrl && <RetryImage src={dataUrl} alt="Original" className="min-h-0 w-full flex-1 rounded-lg bg-gray-50 object-contain" />}
+              </>
             )}
           </section>
           <section className={`flex min-h-0 min-w-0 flex-col gap-1.5 border-l border-gray-200 pl-3 ${task === "text" ? "col-start-2 row-span-3 row-start-1" : ""}`}>
@@ -714,12 +722,29 @@ export default function PredictionInfo({ dataUrl, predictions, forecast, task, m
           </section>
           <div className={task === "text" ? "contents" : "grid min-h-0 min-w-0 grid-rows-2 gap-2 border-l border-gray-200 pl-3"}>
             <section className={`flex min-h-0 min-w-0 flex-col gap-1 ${task === "text" ? "col-start-1 row-start-2 border-t border-gray-100 pt-1" : ""}`}>
-              <h3 className={sectionLabel}>Output</h3>
               {task === "text" ? (
-                <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto">
-                  {!!predictions?.length && <PredictionDistribution predictions={predictions} fill />}
+                <div className="flex min-h-0 min-w-0 flex-1 items-stretch gap-2 overflow-hidden">
+                  <h3 className={`${sectionLabel} w-14 shrink-0 pt-2`}>Output</h3>
+                  <div className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5 overflow-hidden">
+                    {NAMED_SCALE.map((className) => {
+                      const prediction = predictions?.find((item) => item.class_name.trim().toUpperCase() === className);
+                      const isTop = prediction && prediction.probability === Math.max(...(predictions ?? []).map((item) => item.probability));
+                      return (
+                        <span
+                          key={className}
+                          title={`${className}: ${prediction ? `${prediction.probability.toFixed(1)}%` : "n/a"}`}
+                          className={`flex min-h-0 min-w-0 flex-col items-center justify-center overflow-hidden rounded-md border px-1.5 py-1 text-center text-[clamp(0.6875rem,min(0.8vw,1.5dvh),0.9375rem)] font-semibold leading-tight ${isTop ? "border-blue-200 bg-blue-50 text-blue-800" : "border-gray-200 bg-gray-50 text-gray-600"}`}
+                        >
+                          <span className="max-w-full truncate">{className}</span>
+                          <span className="mt-1 tabular-nums">{prediction ? `${prediction.probability.toFixed(1)}%` : "—"}</span>
+                        </span>
+                      );
+                    })}
+                  </div>
                 </div>
               ) : (
+                <>
+                <h3 className={sectionLabel}>Output</h3>
                 <ol className="grid min-h-0 flex-1 grid-rows-3 gap-1" aria-label="Top image predictions">
                   {ranked.map((prediction, index) => (
                     <li
@@ -738,6 +763,7 @@ export default function PredictionInfo({ dataUrl, predictions, forecast, task, m
                     </li>
                   ))}
                 </ol>
+                </>
               )}
             </section>
             <section className={`flex min-h-0 min-w-0 flex-col gap-1 border-t border-gray-100 pt-1 ${task === "text" ? "col-start-1 row-start-3" : ""}`}>

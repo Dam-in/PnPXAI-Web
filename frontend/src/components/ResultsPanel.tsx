@@ -251,6 +251,52 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
     : null;
   const candidates = topExplainer ? rankedResults.slice(1) : rankedResults;
 
+  const equalFeaturedLayout = (task === "text" || task === "image") && Boolean(featuredPredictionPanel);
+  const featuredLayoutRef = useRef<HTMLDivElement>(null);
+  const [featuredRowOffset, setFeaturedRowOffset] = useState(0);
+  const featuredRowOffsetRef = useRef(0);
+
+  useLayoutEffect(() => {
+    const root = featuredLayoutRef.current;
+    if (!equalFeaturedLayout || !root) {
+      featuredRowOffsetRef.current = 0;
+      setFeaturedRowOffset(0);
+      return;
+    }
+
+    let frame = 0;
+    const measure = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const visualizations = root.querySelectorAll<HTMLElement>("[data-featured-visualization]");
+        if (visualizations.length < 2) return;
+        const topHeight = visualizations[0].getBoundingClientRect().height;
+        const bottomHeight = visualizations[1].getBoundingClientRect().height;
+        if (topHeight <= 0 || bottomHeight <= 0) return;
+        const adjustment = (bottomHeight - topHeight) / 2;
+        const nextOffset = Math.max(-160, Math.min(160, featuredRowOffsetRef.current + adjustment));
+        if (Math.abs(featuredRowOffsetRef.current - nextOffset) < 0.5) return;
+        featuredRowOffsetRef.current = nextOffset;
+        setFeaturedRowOffset(nextOffset);
+      });
+    };
+
+    const resizeObserver = new ResizeObserver(measure);
+    resizeObserver.observe(root);
+    const observeVisualizationNodes = () => {
+      root.querySelectorAll<HTMLElement>("[data-featured-visualization]").forEach((node) => resizeObserver.observe(node));
+      measure();
+    };
+    const mutationObserver = new MutationObserver(observeVisualizationNodes);
+    mutationObserver.observe(root, { childList: true, subtree: true });
+    observeVisualizationNodes();
+
+    return () => {
+      cancelAnimationFrame(frame);
+      mutationObserver.disconnect();
+      resizeObserver.disconnect();
+    };
+  }, [equalFeaturedLayout, task, results.length, hiddenExplainers.length]);
 
   if (expanded) {
     return (
@@ -311,56 +357,6 @@ export default function ResultsPanel({ results, task, job, loading, hiddenExplai
   const resultStripClass = task === "timeseries"
     ? `timeseries-explainer-strip ${cardContainerClass}`
     : `flex gap-3 overflow-x-auto pb-2 ${cardContainerClass}`;
-  const equalFeaturedLayout = (task === "text" || task === "image") && Boolean(featuredPredictionPanel);
-  const featuredLayoutRef = useRef<HTMLDivElement>(null);
-  const [featuredRowOffset, setFeaturedRowOffset] = useState(0);
-  const featuredRowOffsetRef = useRef(0);
-
-  useLayoutEffect(() => {
-    const root = featuredLayoutRef.current;
-    if (!equalFeaturedLayout || !root) {
-      featuredRowOffsetRef.current = 0;
-      setFeaturedRowOffset(0);
-      return;
-    }
-
-    let frame = 0;
-    const measure = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        const visualizations = root.querySelectorAll<HTMLElement>("[data-featured-visualization]");
-        if (visualizations.length < 2) return;
-        const topHeight = visualizations[0].getBoundingClientRect().height;
-        const bottomHeight = visualizations[1].getBoundingClientRect().height;
-        if (topHeight <= 0 || bottomHeight <= 0) return;
-        // Moving half the measured difference from one row to the other makes the
-        // visualization areas converge to the same height, regardless of headers,
-        // metric rows, responsive text wrapping, or viewport size.
-        const adjustment = (bottomHeight - topHeight) / 2;
-        const nextOffset = Math.max(-160, Math.min(160, featuredRowOffsetRef.current + adjustment));
-        if (Math.abs(featuredRowOffsetRef.current - nextOffset) < 0.5) return;
-        featuredRowOffsetRef.current = nextOffset;
-        setFeaturedRowOffset(nextOffset);
-      });
-    };
-
-    const resizeObserver = new ResizeObserver(measure);
-    resizeObserver.observe(root);
-    const observeVisualizationNodes = () => {
-      root.querySelectorAll<HTMLElement>("[data-featured-visualization]").forEach((node) => resizeObserver.observe(node));
-      measure();
-    };
-    const mutationObserver = new MutationObserver(observeVisualizationNodes);
-    mutationObserver.observe(root, { childList: true, subtree: true });
-    observeVisualizationNodes();
-
-    return () => {
-      cancelAnimationFrame(frame);
-      mutationObserver.disconnect();
-      resizeObserver.disconnect();
-    };
-  }, [equalFeaturedLayout, task, results.length, hiddenExplainers.length]);
-
   // Image and Text have a model header and a section label above the featured
   // visualization. Other Explainers has its own title plus each card's heading and
   // metric grid below the visualization. The measured offset compensates for this

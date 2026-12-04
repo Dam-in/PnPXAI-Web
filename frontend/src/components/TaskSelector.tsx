@@ -23,7 +23,7 @@ export default function TaskSelector({ selected, onSelect, disabled }: Props) {
             key={t.name}
             onClick={() => !t.comingSoon && onSelect(selected === t.name ? "" : t.name)}
             disabled={disabled || t.comingSoon}
-            className={`flex flex-col items-center gap-1 rounded-lg border p-3 text-xs transition-colors ${
+            className={`flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1.5 text-[0.6875rem] transition-colors ${
               t.comingSoon
                 ? "border-gray-100 bg-gray-50 text-gray-300 cursor-not-allowed"
                 : selected === t.name
@@ -31,7 +31,7 @@ export default function TaskSelector({ selected, onSelect, disabled }: Props) {
                 : "border-gray-200 hover:border-gray-300 text-gray-600 cursor-pointer"
             } ${disabled ? "opacity-50 cursor-not-allowed" : ""}`}
           >
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d={t.icon} />
             </svg>
             <span className="font-medium">{t.label}</span>

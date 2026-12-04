@@ -77,6 +77,19 @@ export default function Home() {
   // time estimate (undefined while it loads, null when unknown).
   const [hpoChoice, setHpoChoice] = useState<{ estimate: number | null | undefined } | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [optimizerStageUrl, setOptimizerStageUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleOptimizerStage = (event: Event) => {
+      const detail = (event as CustomEvent<{ url: string }>).detail;
+      if (!detail?.url) return;
+      const target = new URL(detail.url, window.location.origin);
+      target.searchParams.set("embedded", "1");
+      setOptimizerStageUrl(`${target.pathname}${target.search}`);
+    };
+    window.addEventListener("pnpxai:open-optimizer", handleOptimizerStage);
+    return () => window.removeEventListener("pnpxai:open-optimizer", handleOptimizerStage);
+  }, []);
 
   // Restore state on mount (returning from Optimizer)
   const restoredRef = useRef(false);
@@ -86,7 +99,7 @@ export default function Home() {
     const saved = loadState();
     if (!saved) return;
     setTask(saved.task);
-    if (saved.task === "timeseries" && ["moment", "moment-heart-rate", MULTIVARIATE_ECG_MODEL].includes(saved.model)) {
+    if (saved.task === "timeseries" && ["moment", "moment-heart-rate", MULTIVARIATE_ECG_MODEL, "ecg-diagnosis-lead-ii"].includes(saved.model)) {
       setModel(UNIVARIATE_ECG_MODEL);
       return;
     }
@@ -159,7 +172,7 @@ export default function Home() {
   const handleExplain = async () => {
     if (!task || !model || !inputData) return;
     setSetupError(null);
-    if (task === "timeseries") return runExplain(false);
+    if (task === "timeseries") return runExplain(Boolean(dataName && model === UNIVARIATE_ECG_MODEL));
     if (dataName) return runExplain(true);
 
     setHpoChoice({ estimate: undefined });
@@ -364,12 +377,33 @@ export default function Home() {
           </div>
 
           {/* Right Panel */}
-          <div className={`flex min-w-0 flex-1 flex-col gap-4 lg:min-h-0 ${job?.heart_rate ? "ecg-results-layout" : hasTimeSeriesOutput ? "timeseries-results-layout" : ""} ${job || loading ? "min-h-[42rem] lg:min-h-0" : "min-h-0"} ${hasTimeSeriesOutput ? "overflow-y-auto lg:overflow-hidden" : "overflow-hidden"}`}>
+          <div className={`flex min-w-0 flex-1 flex-col gap-4 lg:min-h-0 ${optimizerStageUrl ? "min-h-0 overflow-hidden" : `${job?.heart_rate ? "ecg-results-layout" : hasTimeSeriesOutput ? "timeseries-results-layout" : ""} ${job || loading ? "min-h-[42rem] lg:min-h-0" : "min-h-0"} ${hasTimeSeriesOutput ? "overflow-y-auto lg:overflow-hidden" : "overflow-hidden"}`}`}>
+            {optimizerStageUrl ? (
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl bg-gray-50">
+                <div className="flex shrink-0 items-center justify-between px-3 py-0.5">
+                  <div className="flex shrink-0 items-center gap-1">
+                    <svg className="h-5 w-5 text-gray-900" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M14.7 6.3a5 5 0 0 0-6.4 6.4L2.8 18.2a2.1 2.1 0 0 0 3 3l5.5-5.5a5 5 0 0 0 6.4-6.4l-3.1 3.1-3-3 3.1-3.1Z" />
+                    </svg>
+                    <span className="text-base font-semibold uppercase tracking-wide text-gray-800">Optimization</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setOptimizerStageUrl(null)}
+                    className="rounded border border-gray-200 bg-white px-2.5 py-1 text-xs font-semibold text-gray-600 shadow-[0_2px_0_#e2e8f0] transition-all hover:bg-gray-50 active:translate-y-px active:shadow-none"
+                  >
+                    Back to Explanation
+                  </button>
+                </div>
+                <iframe key={optimizerStageUrl} src={optimizerStageUrl} title="Optimization" className="min-h-0 w-full flex-1 border-0" />
+              </div>
+            ) : (
+            <>
             {!job && !loading && <WelcomePanel />}
 
             {job?.heart_rate && (
               <div className="ecg-overview-panel w-full min-w-0">
-                <HeartRateOutput key={job.job_id} data={job.heart_rate} modelName={job.model_name} topResult={topEcgResult} />
+                <HeartRateOutput key={job.job_id} data={job.heart_rate} modelName={job.model_name} topResult={topEcgResult} dataUrl={job.original_data_url} />
               </div>
             )}
 
@@ -393,6 +427,8 @@ export default function Home() {
                 featuredPredictionPanel={job && job.task !== "timeseries" && job.predictions ? renderPredictionPanel : undefined}
                 className={job?.heart_rate ? "ecg-explanations-panel" : hasTimeSeriesOutput ? "min-h-[340px] lg:min-h-0" : "flex-1 min-h-0"}
               />
+            )}
+            </>
             )}
           </div>
         </div>

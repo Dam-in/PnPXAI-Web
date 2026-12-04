@@ -73,6 +73,9 @@ export interface ExplainerResult {
   not_supported_reason: string | null;
   error_message: string | null;
   token_attributions: TokenAttribution[] | null;
+  word_attributions?: TokenAttribution[] | null;
+  normalized_word_attributions?: TokenAttribution[] | null;
+  attribution_data_url?: string | null;
   current_step: string | null;
   wave_attribution?: ECGWaveAttribution | null;
   xai_metrics?: Record<string, { raw: number | null; score: number | null }> | null;

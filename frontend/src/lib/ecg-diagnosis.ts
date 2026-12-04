@@ -1,10 +1,11 @@
 import type { ExplainerResult } from "./types";
 
 export const MULTIVARIATE_ECG_MODEL = "ecg-diagnosis";
-export const UNIVARIATE_ECG_MODEL = "ecg-diagnosis-lead-ii";
+export const CNN_UNIVARIATE_ECG_MODEL = "ecg-diagnosis-lead-ii";
+export const UNIVARIATE_ECG_MODEL = "moment-ecg-diagnosis";
 
 export function isEcgDiagnosisModel(model?: string | null) {
-  return model === UNIVARIATE_ECG_MODEL || model === MULTIVARIATE_ECG_MODEL;
+  return model === UNIVARIATE_ECG_MODEL;
 }
 
 export const ECG_XAI_METRICS = [

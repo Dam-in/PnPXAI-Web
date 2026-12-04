@@ -285,51 +285,26 @@ export default function SampleDataSelector({ task, model, onSampleSelect, disabl
       // minmax(0, 1fr) rather than a bare 1fr: the default `auto` floor lets a column grow
       // to its content's min-content width, which is how a grid overflows the box it was
       // told to fill.
-      <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
-        {samples.map((s, idx) => {
+      <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+        {samples.map((s) => {
           const isIncompat = s.compatible === false;
-          const info = SAMPLE_INFO[s.name];
-          // The info popover is wider than a card, so anchoring it left would push it out
-          // of the panel from the rightmost column. Flip it there.
-          const lastCol = idx % cols === cols - 1;
           return (
             <button
               key={s.name}
               onClick={() => handleSelect(s.name)}
               disabled={disabled || loading || isIncompat}
-              className={`rounded-lg border p-2 transition-colors text-left ${
+              aria-label={displayName(s.name)}
+              className={`rounded-lg border p-1.5 transition-colors text-left ${
                 isIncompat
                   ? "border-gray-100 bg-gray-50 opacity-40 cursor-not-allowed"
                   : selected === s.name
                   ? "border-blue-500 bg-blue-50 ring-1 ring-blue-300"
                   : "border-gray-200 hover:border-blue-400 hover:bg-blue-50/30"
               } ${disabled ? "opacity-50" : ""}`}
-              title={isIncompat ? s.reason : undefined}
             >
               {previews[s.name] && (
-                <img src={previews[s.name]} alt={s.name} className="w-full h-16 object-contain rounded mb-1.5" />
+                <img src={previews[s.name]} alt="" className="w-full h-12 object-contain rounded" />
               )}
-
-              <div className="flex items-center justify-between mt-1">
-                <div className="flex-1 min-w-0 flex items-center gap-1">
-                  <p className={`text-[0.625rem] capitalize leading-tight break-words ${
-                    isIncompat ? "text-gray-400" : selected === s.name ? "text-blue-700 font-semibold" : "text-gray-600"
-                  }`}>
-                    {displayName(s.name)}
-                  </p>
-                  {info && (
-                    <InfoBadge
-                      info={info}
-                      open={infoOpen === s.name}
-                      onToggle={() => setInfoOpen(infoOpen === s.name ? null : s.name)}
-                      onClose={() => setInfoOpen((cur) => (cur === s.name ? null : cur))}
-                      alignRight={lastCol}
-                    />
-                  )}
-                </div>
-                <DownloadLink task={task} name={s.name} />
-              </div>
-              {isIncompat && s.reason && <p className="text-[0.5rem] text-red-400 truncate">{s.reason}</p>}
             </button>
           );
         })}

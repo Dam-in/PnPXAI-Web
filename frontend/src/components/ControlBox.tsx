@@ -20,11 +20,11 @@ interface Props {
 }
 
 const STATUS_STYLES: Record<string, { block: string; dot: string }> = {
-  completed:     { block: "border-purple-100 bg-purple-50/60 text-gray-900",  dot: "bg-purple-300" },
-  running:       { block: "border-blue-300 bg-blue-50 text-blue-700",    dot: "bg-blue-500 animate-pulse" },
-  pending:       { block: "border-gray-200 bg-gray-50 text-gray-500",    dot: "bg-gray-300" },
-  failed:        { block: "border-red-200 bg-red-50 text-red-500",       dot: "bg-red-400" },
-  not_supported: { block: "border-gray-100 bg-white text-gray-400",      dot: "bg-gray-200" },
+  completed:     { block: "border-purple-100 bg-purple-50/60",  dot: "bg-purple-300" },
+  running:       { block: "border-blue-300 bg-blue-50",    dot: "bg-blue-500 animate-pulse" },
+  pending:       { block: "border-gray-200 bg-gray-50",    dot: "bg-gray-300" },
+  failed:        { block: "border-red-200 bg-red-50",       dot: "bg-red-400" },
+  not_supported: { block: "border-gray-100 bg-white",      dot: "bg-gray-200" },
 };
 
 export default function ControlBox({
@@ -63,15 +63,15 @@ export default function ControlBox({
     <div className="flex min-h-48 flex-1 flex-col gap-3 rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
       {/* Explainers header */}
       <div className="flex shrink-0 items-center justify-between">
-        <span className="text-sm font-semibold text-gray-400 uppercase tracking-wide">Explainers</span>
+        <span className="text-sm font-semibold text-gray-900 uppercase tracking-wide">Explainers</span>
         <div className="flex items-center gap-2">
           <button
             onClick={() => onSetAllHidden(!allHidden)}
-            className="text-xs text-gray-400 hover:text-blue-600 transition-colors"
+            className="text-xs text-gray-900 hover:text-blue-600 transition-colors"
           >
             {allHidden ? "Show all" : "Hide all"}
           </button>
-          <span className={`text-xs font-medium tabular-nums ${loading ? "text-blue-600" : "text-gray-400"}`}>
+            <span className="text-xs font-medium tabular-nums text-gray-900">
             {visibleCount}/{total}
           </span>
         </div>
@@ -96,12 +96,12 @@ export default function ControlBox({
                 key={name}
                 onClick={() => onToggleHidden(name)}
                 className={`flex shrink-0 items-center gap-2 text-sm font-medium px-2 py-1.5 rounded-lg border transition-all text-left ${
-                  isHidden ? "opacity-40 line-through border-gray-200 bg-gray-50 text-gray-400" : styles.block
-                }`}
+                  isHidden ? "opacity-40 line-through border-gray-200 bg-gray-50 text-gray-900" : styles.block
+                } text-gray-900`}
                 title={isHidden ? "Click to show" : (result?.current_step ?? status)}
               >
                 {result?.rank != null && (
-                  <span className="text-[0.6875rem] font-bold text-gray-400 w-4 text-center flex-shrink-0">
+                  <span className="text-[0.6875rem] font-bold text-gray-900 w-4 text-center flex-shrink-0">
                     #{result.rank}
                   </span>
                 )}
@@ -119,7 +119,7 @@ export default function ControlBox({
       <div className="shrink-0">
         {/* Header row */}
         <div className="flex items-center justify-between mb-2">
-          <span className="text-sm font-semibold text-gray-400 uppercase tracking-wide">Ranking Metric</span>
+          <span className="text-sm font-semibold text-gray-900 uppercase tracking-wide">Ranking Metric</span>
           <div ref={gearRef} className="relative">
             <button
               onClick={() => setGearOpen((o) => !o)}
@@ -246,7 +246,7 @@ export default function ControlBox({
                         ? isLast
                           ? "bg-purple-50/60 border-purple-100 text-gray-900 cursor-not-allowed"
                           : "bg-purple-50/60 border-purple-200 text-gray-900"
-                        : "bg-white border-gray-200 text-gray-400 hover:border-purple-100 hover:text-gray-900"
+                          : "bg-white border-gray-200 text-gray-900 hover:border-purple-100 hover:text-gray-900"
                     }`}
                   >
                     {label}

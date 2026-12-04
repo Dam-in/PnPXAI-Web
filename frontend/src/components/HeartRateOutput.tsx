@@ -1,16 +1,110 @@
 "use client";
 
 import { type MouseEvent, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import Link from "next/link";
 import { ECGWaveAttribution, ExplainerResult, HeartRateInfo } from "@/lib/types";
-import { ECG_XAI_METRICS, UNIVARIATE_ECG_MODEL } from "@/lib/ecg-diagnosis";
-import { ModelHeader, PredictionDistribution, SECTION_LABEL } from "./PredictionInfo";
+import { ECG_XAI_METRICS, MULTIVARIATE_ECG_MODEL } from "@/lib/ecg-diagnosis";
+import { ModelHeader, SECTION_LABEL } from "./PredictionInfo";
 import MetricHint from "./MetricHint";
+import { requestOptimizerStage } from "@/lib/optimizerHandoff";
 
 const WAVES = ["P", "PR", "QRS", "ST", "T", "TP"] as const;
 const POSITIVE = "#dc2626";
 const NEGATIVE = "#2563eb";
 const UNSIGNED = "#92400e";
 const signed = (value: number) => `${value >= 0 ? "+" : "−"}${Math.abs(value).toFixed(2)}`;
+
+function attributionMethodDetails(method: string, predicted?: string) {
+  const targetLabel = predicted === "Normal" || predicted === "Abnormal" ? predicted : "예측 클래스";
+  if (method === "VarGrad") return {
+    meaning: "입력에 작은 잡음을 더했을 때 기울기가 얼마나 달라지는지 나타냅니다.",
+    note: "분산은 부호가 없으므로 양수·음수 방향을 해석하지 않습니다.",
+  };
+  if (method === "Gradient" || method === "SmoothGrad") return {
+    meaning: "해당 구간의 ECG 전압 변화에 예측 클래스 점수가 얼마나 민감한지 나타냅니다.",
+    positive: "해당 구간의 전압을 조금 높이면 예측 클래스 점수가 오르는 방향입니다.",
+    negative: "해당 구간의 전압을 조금 높이면 예측 클래스 점수가 내리는 방향입니다.",
+    note: "입력 전압에 대한 민감도이며, 현재 구간 자체가 예측을 지지한다는 뜻은 아닙니다.",
+  };
+  if (method === "GradientXInput") return {
+    meaning: "입력값과 기울기의 곱으로, 예측 클래스 점수에 대한 1차 근사 기여도를 나타냅니다.",
+    positive: "0 입력을 기준으로 한 근사에서 예측 클래스 점수를 높이는 방향입니다.",
+    negative: "0 입력을 기준으로 한 근사에서 예측 클래스 점수를 낮추는 방향입니다.",
+    note: "기준은 부드럽게 만든 ECG가 아니라 0 입력입니다.",
+  };
+  if (method === "IntegratedGradients") return {
+    meaning: "부드럽게 만든 ECG 기준 입력에서 실제 ECG 입력으로 바뀔 때 점수 변화량을 구간별로 나눕니다.",
+    positive: `${targetLabel} 점수를 기준 입력보다 높이는 기여입니다.`,
+    negative: `${targetLabel} 점수를 기준 입력보다 낮추는 기여입니다.`,
+  };
+  if (method === "Lime") return {
+    meaning: "ECG 구간을 가리거나 되살린 여러 입력으로 주변 모델 동작을 선형 근사합니다.",
+    positive: `${targetLabel} 점수를 높이는 방향의 구간 효과입니다.`,
+    negative: `${targetLabel} 점수를 낮추는 방향의 구간 효과입니다.`,
+  };
+  if (method === "KernelShap") return {
+    meaning: "ECG 구간을 기준 입력과 바꿔가며 예측 점수에 대한 구간별 Shapley 기여도를 추정합니다.",
+    positive: `${targetLabel} 점수를 높이는 방향의 기여입니다.`,
+    negative: `${targetLabel} 점수를 낮추는 방향의 기여입니다.`,
+  };
+  return {
+    meaning: `LRP가 ${targetLabel} 출력 점수를 입력 구간들에 관련성으로 배분합니다.`,
+    positive: `${targetLabel} 출력 점수를 지지하는 관련성입니다.`,
+    negative: `${targetLabel} 출력 점수에서 관련성을 빼는 방향입니다.`,
+    note: "관련성의 부호이며 확률 변화량 자체는 아닙니다.",
+  };
+}
+
+export function ECGAttributionInfo({ method, predicted }: { method: string; predicted?: string }) {
+  const details = attributionMethodDetails(method, predicted);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const tooltipRef = useRef<HTMLSpanElement>(null);
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState<{ left: number; top: number; bottom: number } | null>(null);
+  const [placement, setPlacement] = useState<"above" | "below">("above");
+  const show = () => {
+    const rect = buttonRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setPosition({
+      left: Math.max(8, rect.right - 288),
+      top: rect.top,
+      bottom: rect.bottom,
+    });
+    setOpen(true);
+  };
+  useLayoutEffect(() => {
+    if (!open || !tooltipRef.current || !buttonRef.current) return;
+    const tooltipRect = tooltipRef.current.getBoundingClientRect();
+    const buttonRect = buttonRef.current.getBoundingClientRect();
+    const width = tooltipRect.width;
+    const left = Math.max(8, Math.min(buttonRect.right - width, window.innerWidth - width - 8));
+    setPosition((current) => current && Math.abs(current.left - left) < 1 ? current : {
+      left, top: buttonRect.top, bottom: buttonRect.bottom,
+    });
+    const height = tooltipRect.height;
+    setPlacement(buttonRect.top - height - 8 >= 8 ? "above" : "below");
+  }, [open, method, predicted]);
+  return (
+    <>
+    <button ref={buttonRef} type="button" className="shrink-0 cursor-help text-xs font-semibold text-slate-400"
+      aria-label="기여도 부호 설명" aria-expanded={open}
+      onMouseEnter={show} onMouseLeave={() => setOpen(false)} onFocus={show} onBlur={() => setOpen(false)}>
+      ⓘ
+    </button>
+    {open && position && createPortal(
+      <span ref={tooltipRef} role="tooltip" className="pointer-events-none fixed z-[9999] w-max max-w-[calc(100vw-16px)] overflow-x-auto whitespace-nowrap rounded-md bg-slate-900 px-2.5 py-2 text-left text-xs font-normal leading-relaxed text-white shadow-lg"
+        style={{ left: position.left, top: placement === "above" ? position.top - 8 : position.bottom + 8, transform: placement === "above" ? "translateY(-100%)" : undefined }}>
+        <span className="block">{details.meaning}</span>
+        {details.positive && <span className="mt-1 block"><strong>양수 의미:</strong> {details.positive}</span>}
+        {details.negative && <span className="mt-1 block"><strong>음수 의미:</strong> {details.negative}</span>}
+        {details.note && <span className="mt-1 block text-slate-300">{details.note}</span>}
+      </span>,
+      document.body,
+    )}
+    </>
+  );
+}
 
 const TRACE_WIDTH = 540;
 const TRACE_RIGHT = 515;
@@ -201,25 +295,38 @@ function ECGTrace({ data, attribution, unsigned = false, start, end }: ECGTraceP
   );
 }
 
-function ECGWaveBars({ attribution, method, compact = false }: {
+function ECGWaveBars({ attribution, method, predicted, compact = false }: {
   attribution: ECGWaveAttribution;
   method: string;
+  predicted?: string;
   compact?: boolean;
 }) {
   const unsigned = method === "VarGrad";
   const extent = Math.max(1e-9, ...Object.values(attribution.groups).map(Math.abs));
-  const methodNote = unsigned ? "Gradient variance" : method === "Gradient" || method === "SmoothGrad"
-    ? "Signed sensitivity to higher ECG voltage"
-    : method === "GradientXInput" ? "Signed gradient × input" : "Signed contribution relative to the smoothed ECG";
+  const targetLabel = predicted === "Normal" || predicted === "Abnormal" ? predicted : "predicted class";
+  const targetPositive = predicted ? `Toward ${predicted}` : "Toward predicted class";
+  const oppositeLabel = predicted === "Normal" ? "Abnormal" : predicted === "Abnormal" ? "Normal" : null;
+  const targetNegative = oppositeLabel ? `Toward ${oppositeLabel}` : "Toward opposing class";
+  const targetEffect = method === "IntegratedGradients" || method === "Lime" || method === "KernelShap";
+  const positiveLabel = targetEffect ? targetPositive
+    : method === "Gradient" || method === "SmoothGrad" ? "Positive sensitivity"
+    : method === "GradientXInput" ? "Positive"
+    : "Positive relevance";
+  const negativeLabel = targetEffect ? targetNegative
+    : method === "Gradient" || method === "SmoothGrad" ? "Negative sensitivity"
+    : method === "GradientXInput" ? "Negative"
+    : "Negative relevance";
   return (
     <div className={`flex min-h-0 flex-col ${compact ? "gap-0.5" : "ecg-overview-wave-bars flex-1 justify-evenly gap-1"}`}>
-      <div className="ecg-wave-directions flex shrink-0 flex-wrap justify-between gap-x-2 text-sm font-semibold text-slate-700" title={methodNote}>
-        {unsigned ? <span>Gradient variance</span> : (
-          <>
-            <span><span aria-hidden="true" className="text-lg leading-none">←</span> {method === "IntegratedGradients" ? "Toward Normal" : "Negative"}</span>
-            <span>{method === "IntegratedGradients" ? "Toward Abnormal" : "Positive"} <span aria-hidden="true" className="text-lg leading-none">→</span></span>
-          </>
-        )}
+      <div className="ecg-wave-directions flex shrink-0 items-center justify-between gap-x-2 text-sm font-semibold text-slate-700">
+        <div className="flex min-w-0 flex-1 flex-wrap justify-between gap-x-2">
+          {unsigned ? <span>Gradient variance</span> : (
+            <>
+              <span><span aria-hidden="true" className="text-lg leading-none">←</span> {negativeLabel}</span>
+              <span>{positiveLabel} <span aria-hidden="true" className="text-lg leading-none">→</span></span>
+            </>
+          )}
+        </div>
       </div>
       {WAVES.map((wave) => {
         const value = attribution.groups[wave] ?? 0;
@@ -257,15 +364,16 @@ export function ECGAttributionCard({ data, attribution, method }: {
       <div className="flex min-h-[4rem] min-w-0 flex-1">
         <InteractiveECGTrace data={data} attribution={attribution} unsigned={method === "VarGrad"} />
       </div>
-      <ECGWaveBars attribution={attribution} method={method} compact />
+      <ECGWaveBars attribution={attribution} method={method} predicted={data.predicted} compact />
     </div>
   );
 }
 
 const ECG_CLASSES = ["Normal", "Abnormal"] as const;
-export default function HeartRateOutput({ data, modelName, topResult }: { data: HeartRateInfo; modelName: string; topResult?: ExplainerResult }) {
+export default function HeartRateOutput({ data, modelName, topResult, dataUrl }: { data: HeartRateInfo; modelName: string; topResult?: ExplainerResult; dataUrl?: string | null }) {
   const duration = data.signal.length / data.sampling_rate;
-  const isUnivariate = modelName === UNIVARIATE_ECG_MODEL;
+  const isUnivariate = modelName !== MULTIVARIATE_ECG_MODEL;
+  const topAttribution = topResult?.wave_attribution ?? undefined;
 
   return (
     <section aria-label="ECG classification" className="flex h-full min-h-0 flex-col rounded-xl border-2 border-[#6519AC] bg-white px-4 py-3 shadow-[0_3px_14px_rgba(101,25,172,0.10)]">
@@ -274,8 +382,40 @@ export default function HeartRateOutput({ data, modelName, topResult }: { data: 
           task="timeseries"
           modelName={modelName}
           displayName="MOMENT"
+          modelTypeLabel="ECG Classification"
           explainer={topResult && (
-            <span className="truncate text-base font-semibold text-gray-800" title={topResult.display_name}>{topResult.display_name}</span>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-base font-semibold text-gray-800" title={topResult.display_name}>{topResult.display_name}</span>
+              <ECGAttributionInfo method={topResult.explainer_name} predicted={data.predicted} />
+            </span>
+          )}
+          optimize={topResult && dataUrl && (
+            <Link
+              href={(() => {
+                const params = new URLSearchParams({
+                  task: "timeseries",
+                  model: modelName,
+                  explainer: topResult.explainer_name,
+                  data_url: dataUrl,
+                  ...(topResult.hpo_params ? { current_params: JSON.stringify(topResult.hpo_params) } : {}),
+                  ...(topResult.visualization_url ? { viz_url: topResult.visualization_url } : {}),
+                  ...(topResult.mu_fidelity != null ? { mu_fidelity: String(topResult.mu_fidelity) } : {}),
+                  ...(topResult.abpc != null ? { abpc: String(topResult.abpc) } : {}),
+                  ...(topResult.sensitivity != null ? { sensitivity: String(topResult.sensitivity) } : {}),
+                  ...(topResult.complexity != null ? { complexity: String(topResult.complexity) } : {}),
+                });
+                return `/optimizer?${params.toString()}`;
+              })()}
+              onClick={(event) => {
+                event.preventDefault();
+                requestOptimizerStage(event.currentTarget.href);
+              }}
+              title="Open in Optimizer"
+              prefetch={false}
+              className="flex-shrink-0 flex items-center text-xs font-semibold text-blue-700 bg-white hover:bg-blue-50 border border-blue-200 rounded px-2 py-1 transition-all shadow-[0_3px_0_#cbd5e1] active:translate-y-[2px] active:shadow-[0_1px_0_#cbd5e1]"
+            >
+              Optimize
+            </Link>
           )}
         />
       </div>
@@ -288,17 +428,21 @@ export default function HeartRateOutput({ data, modelName, topResult }: { data: 
                 {duration} s · {isUnivariate ? "1 lead" : "12 leads"} · {data.signal.length.toLocaleString("en-US")} samples{!isUnivariate && " per lead"} · {data.sampling_rate} Hz
               </p>
             </div>
+            {topResult && (
+              <span className="ml-auto flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white shadow" aria-label={`Rank ${topResult.rank ?? 1}`}>
+                #{topResult.rank ?? 1}
+              </span>
+            )}
           </div>
           <div className="ecg-overview-trace relative flex h-[var(--ecg-top-wave-height,var(--ecg-wave-height))] shrink-0 rounded-lg bg-gray-50 ring-1 ring-inset ring-gray-200">
-            <InteractiveECGTrace data={data} attribution={topResult?.wave_attribution ?? undefined} unsigned={topResult?.explainer_name === "VarGrad"} />
-            {topResult && <span className="pointer-events-none absolute left-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white shadow">#{topResult.rank ?? 1}</span>}
+            <InteractiveECGTrace data={data} attribution={topAttribution} unsigned={topResult?.explainer_name === "VarGrad"} />
           </div>
         </div>
 
         <section aria-label="Top explainer" className="flex min-h-[10rem] min-w-0 flex-col gap-1 border-t border-gray-200 pt-2 lg:min-h-0 lg:border-l lg:border-t-0 lg:pl-3 lg:pt-0">
           <h3 className={SECTION_LABEL}>Best Explainer</h3>
           {topResult?.wave_attribution ? (
-            <ECGWaveBars attribution={topResult.wave_attribution} method={topResult.explainer_name} />
+            <ECGWaveBars attribution={topAttribution!} method={topResult.explainer_name} predicted={data.predicted} />
           ) : (
             <p className="text-xs text-slate-500">Waiting for explanation results…</p>
           )}
@@ -309,12 +453,22 @@ export default function HeartRateOutput({ data, modelName, topResult }: { data: 
             <div className="flex flex-wrap items-baseline justify-between gap-x-2">
               <h3 className={SECTION_LABEL}>Output</h3>
             </div>
-            <div className="mt-1 min-h-0 flex-1">
-              <PredictionDistribution
-                predictions={ECG_CLASSES.map((class_name) => ({ class_name, probability: data.probabilities[class_name] * 100 }))}
-                classOrder={ECG_CLASSES}
-                fill
-              />
+            <div className="mt-1 grid min-h-0 flex-1 grid-cols-2 gap-1.5">
+              {ECG_CLASSES.map((className) => {
+                const selected = data.predicted === className;
+                return (
+                  <div
+                    key={className}
+                    title={`${className}: ${(data.probabilities[className] * 100).toFixed(1)}%`}
+                    className={`flex min-h-0 min-w-0 flex-col items-center justify-center overflow-hidden rounded-lg border px-2 py-1 text-center [container-type:size] ${selected ? "border-blue-200 bg-blue-50 text-blue-800" : "border-gray-200 bg-gray-50 text-gray-600"}`}
+                  >
+                    <span className="max-w-full truncate text-[clamp(0.625rem,min(22cqh,12cqw),0.875rem)] font-semibold leading-tight">{className}</span>
+                    <span className="mt-1 text-[clamp(1rem,min(38cqh,18cqw),1.5rem)] font-bold leading-none tabular-nums">
+                      {(data.probabilities[className] * 100).toFixed(1)}%
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </section>
 
